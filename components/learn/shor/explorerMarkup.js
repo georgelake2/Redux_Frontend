@@ -3,19 +3,17 @@
 // The explorer's static markup, from the thesis mockup. explorerEngine.js fills it in.
 
 export const EXPLORER_MARKUP = `
-<p class="lede">Pick a number to factor. The algorithm picks its own base a, retrying when one fails, then you step through the circuit one gate at a time. Click any gate to see what it does and what is inside it.</p>
+<p class="lede">This is the run Redux's RSA Shor's solver just made. Shor's algorithm picked its own bases a, retrying when one failed; step through the circuit one gate at a time, and click any gate to see what it does and what is inside it.</p>
 
 <div class="controls">
-<div class="field"><label for="selN">Number to factor, N</label><select id="selN"><option>15</option><option>21</option><option>33</option><option>35</option><option selected>55</option><option>77</option><option>91</option><option>143</option><option>221</option></select></div>
-<div class="field"><label for="selSrc">Measurements from</label><select id="selSrc"><option value="sim">Perfect simulator</option><option value="hw" id="optHw">IBM hardware</option></select></div>
-<div class="field"><label for="fileHw">IBM results file</label><input type="file" id="fileHw" accept=".json,application/json"></div>
-<button id="bRun" class="primary">Run again</button>
+<div class="field"><span class="flabel">Number factored, N</span><span class="aval" id="nVal"></span></div>
+<div class="field"><label for="fileHw">Compare with IBM results (optional)</label><input type="file" id="fileHw" accept=".json,application/json"></div>
 </div>
 <p class="setup" id="setup"></p>
 <p class="srcnote" id="srcNote" hidden></p>
 <div class="panel runs">
 <h2>The algorithm's attempts</h2>
-<p class="sub" style="margin:2px 0 10px">Shor's picks a random base a, checks it classically, and runs the circuit only if needed. If the result can't be used, it starts over with a new a. Select an attempt to see its circuit below.</p>
+<p class="sub" style="margin:2px 0 10px">Shor's picked a random base a, checked it classically, and ran the circuit only if needed. When a result couldn't be used, it started over with a new a. These are the attempts from your Redux run; select one to see its circuit below.</p>
 <ol class="att" id="att"></ol>
 </div>
 <p class="circnote" id="circNote"></p>
@@ -97,5 +95,5 @@ export const EXPLORER_MARKUP = `
 <p class="sub" style="margin-top:10px">Rough growth rates with constants left out, so read the gaps between the lines, not exact counts. Trial division: about 2<sup>n/2</sup> divisions. Best classical (general number field sieve): about exp(1.92 · (ln N)<sup>1/3</sup> (ln ln N)<sup>2/3</sup>) operations; its time column is scaled so that RSA-250 costs what it really did. Shor's: about n<sup>3</sup> logical gate steps (schoolbook arithmetic), before the large overhead of error correction. Dots are real: our compiled circuits on ibm_kingston, the RSA-250 classical record (an 829-bit number, factored using a 32-million-core-hour allocation on the JUWELS supercomputer), and Google's 2025 estimate that a 2048-bit RSA number could be factored in under a week with under a million noisy qubits.</p>
 </div>
 
-<p class="foot">Mockup on the georgelake2 fork: the Shor's explorer as its own Redux page. Measurements come from a perfect simulator or from saved IBM runs; nothing here calls the backend yet.</p>
+<p class="foot">Mockup on the georgelake2 fork. The run comes from the Redux page that linked here (quantumsolver's simulator); the decoding is redone in the browser from its a and x. IBM results, the chip view and the scaling panel are saved data.</p>
 `;
