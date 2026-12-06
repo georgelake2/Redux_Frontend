@@ -111,6 +111,24 @@ export function mountShorExplorer(root, { hardwareRun, kingstonCircuit }) {
     const runs = (S.hw?.cases ?? []).filter((c) => c.n === N && c.counts && c.quality);
     return runs.find((c) => c.a === a) ?? runs.sort((x, y) => hwSignal(y) - hwSignal(x))[0] ?? null;
   }
+  // The measured chips stop showing peaks somewhere between about 1,200 and 2,200 two-qubit
+  // gates (shor_sweep.py, 24 Nov 2026), so a run past the top of that range is noise.
+  const hwNoisy = (c) => c.compiled.two_qubit_gates > CHIP_CEILING;
+  // On a run far past the chips' limit, qubits decay back to 0, so outcomes whose low bits are 0
+  // (0, 1024, 2048, ...) pile up. Some of them are also ideal peaks, which inflates the "on a
+  // peak" share without saying anything about the period. Share of the peak hits that are such
+  // values (multiples of T/16).
+  function hwDecayShare(c, T) {
+    const peaks = new Set(c.quality.peaks ?? []);
+    let hits = 0,
+      round = 0;
+    for (const [x, k] of Object.entries(c.counts)) {
+      if (!peaks.has(+x)) continue;
+      hits += k;
+      if (+x % (T / 16) === 0) round += k;
+    }
+    return hits ? round / hits : 0;
+  }
   function hwLabel(c) {
     return c.mode === "ibm"
       ? `IBM's ${c.backend}, a real quantum computer (run ${String(c.created).slice(0, 10)}${c.job_id ? `, job ${c.job_id}` : ""})`
@@ -590,12 +608,11 @@ export function mountShorExplorer(root, { hardwareRun, kingstonCircuit }) {
         hc.a === a
           ? `This circuit also ran on ${hwLabel(hc)}.`
           : `N = ${N} also ran on ${hwLabel(hc)}, with base a = ${hc.a} instead of this run's a = ${a}.`;
-      const why =
-        hwSignal(hc) >= 0.25
-          ? N === 15
-            ? " For N = 15 each multiplier box is a few controlled swaps, and the ×1 boxes are left out, so the chip can still show the peaks."
-            : ""
-          : ` That is about ${Math.round(hc.compiled.two_qubit_gates / 2000)} times what today's chips can run (about 1,200 to 2,200), so the peaks are lost in noise.`;
+      const why = !hwNoisy(hc)
+        ? N === 15
+          ? " For N = 15 each multiplier box is a few controlled swaps, and the ×1 boxes are left out, so the chip can still show the peaks."
+          : ""
+        : ` That is about ${Math.round(hc.compiled.two_qubit_gates / 2000)} times what today's chips can run (about 1,200 to 2,200), so the peaks are lost in noise.`;
       $("srcNote").innerHTML =
         `${which} Open <b>QFT†</b> in the circuit to compare the real chip's measurements with the perfect ones. On that machine it compiled to <b>${hc.compiled.two_qubit_gates.toLocaleString()} two-qubit gates</b> (depth ${hc.compiled.depth.toLocaleString()}).${why}`;
     }
@@ -757,7 +774,7 @@ ${v === 1 ? `<p>Multiplying by 1 changes nothing, so this gate could be left out
       body = `<p><b>What it does.</b> ${hw ? "All three charts" : "Both charts"} show how likely each measured value x would be, on the same scale.</p>
 ${probChart(before, T, null, `If you measured <b>before</b> QFT†: every x equally likely, 1 in ${T} each (${(100 / T).toFixed(3)}%). The measurement would say nothing.`)}
 ${probChart(after, T, mx, `${hw ? "On a perfect machine, if" : "If"} you measure <b>after</b> QFT†: ${r} peaks, ${Number.isInteger(T / r) ? T / r : "about " + (T / r).toFixed(1)} apart, the tallest about ${(top * 100).toFixed(1)}% likely. Almost every other x is close to 0.${mx !== null ? ` Orange line: this attempt's x = ${mx}.` : ""}`)}
-${hw ? probChart(hwDist(hw, T), T, null, `${hw.mode === "ibm" ? "Measured <b>for real</b>" : "Measured <b>with simulated hardware noise</b>"} after QFT† on ${hwLabel(hw)}${hw.a === a ? "" : `, for N = ${N} with base a = ${hw.a} (this run used a = ${a}; ${order(hw.a, N) === r ? `both have period r = ${r}, so the peaks sit in the same places` : `its period is ${order(hw.a, N)}, not ${r}, so its peaks sit elsewhere`})`}: ${hw.shots} shots. ${Math.round(hw.quality.on_peak_share * 100)}% landed on ${hw.a === a ? "a peak" : "that circuit's own peaks"} (a perfect machine: ${Math.round(hw.quality.ideal_on_peak_share * 100)}%; pure noise: ${Math.max(1, Math.round(hw.quality.uniform_on_peak_share * 100))}%). The rest is noise. (This run's x came from the simulator, so it is marked only on the chart above.)`) : ""}
+${hw ? probChart(hwDist(hw, T), T, null, `${hw.mode === "ibm" ? "Measured <b>for real</b>" : "Measured <b>with simulated hardware noise</b>"} after QFT† on ${hwLabel(hw)}${hw.a === a ? "" : `, for N = ${N} with base a = ${hw.a} (this run used a = ${a}; ${order(hw.a, N) === r ? `both have period r = ${r}, so the peaks sit in the same places` : `its period is ${order(hw.a, N)}, not ${r}, so its peaks sit elsewhere`})`}: ${hw.shots} shots. ${Math.round(hw.quality.on_peak_share * 100)}% landed on ${hw.a === a ? "a peak" : "that circuit's own peaks"} (a perfect machine: ${Math.round(hw.quality.ideal_on_peak_share * 100)}%; pure noise: ${Math.max(1, Math.round(hw.quality.uniform_on_peak_share * 100))}%).${hwNoisy(hw) && hwDecayShare(hw, T) > 0.5 ? " Most of those peak hits are values like 0 and 2048, whose low bits are all 0: qubits decaying back to 0 during such a long circuit, which happen to sit on some peaks. They say nothing about the period." : ""} ${hwNoisy(hw) ? "Only " : ""}${Math.round(hw.quality.reveals_period_share * 100)}% of shots would have revealed the period (a perfect machine: ${Math.round(hw.quality.ideal_reveals_period_share * 100)}%).${hwNoisy(hw) ? " The rest is noise." : ""} (This run's x came from the simulator, so it is marked only on the chart above.)`) : ""}
 <p>The QFT† takes the repeat hidden in the multiplies (period r = ${r}) and turns it into peaks spaced ${T} ÷ ${r} apart, so a single measurement lands on one and gives the period away.</p>
 <p><b>What's inside.</b> The one block in the main circuit is really these gates, run left to right:</p>${q.svg}
 <p><b>× pairs:</b> ${q.ns} swaps that reverse the wire order. <b>H:</b> Hadamards. <b>R<sub>d</sub>†:</b> ${q.nc} controlled phase rotations. Each turns the phase of its wire back by 360° ÷ 2<sup>d</sup>, only when its orange dot's wire is 1. Bigger d means a smaller turn.</p>
