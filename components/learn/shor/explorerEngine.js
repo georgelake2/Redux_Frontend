@@ -12,8 +12,11 @@
 // passes N and every attempt (`?N=55&run=12:0,48:1843`: "a" for a base that needed no circuit,
 // "a:x" for one that measured x). The decoding is redone here from a and x with the same steps
 // as quantumsolver's /shors-traced, so the attempts, circuit and five steps match what Redux
-// showed. Opened any other way, it says to start from a Redux run. IBM results only add a
-// comparison chart; they never change the run.
+// showed. Opened any other way, it says to start from a Redux run.
+//
+// IBM results only add a comparison chart; they never change the run. They come from
+// data/shor/hardwareRun.json, which the thesis script shor_publish.py writes: the best-signal
+// IBM run per N and base a, each with its own chip, date and job.
 
 /**
  * The run in the page's query string, or `{ error }` when there is none or it can't be read.
@@ -93,16 +96,33 @@ export function mountShorExplorer(root, { hardwareRun, kingstonCircuit }) {
 
   /* Measurement probabilities after the inverse QFT, in closed form: the x values sharing a work value form a
    comb x0, x0 + r, x0 + 2r, ..., and each comb's Fourier transform is a geometric sum of length L. */
-  function hwCase(N, a) {
-    const d = S.hw;
-    return (d && d.cases.find((c) => c.n === N && c.a === a && c.counts)) || null;
+  // Shots on the ideal peaks, scaled so pure noise is 0 and a perfect machine is 1 (the same
+  // measure shor_publish.py keeps the best run by).
+  function hwSignal(c) {
+    const q = c.quality;
+    const span = q.ideal_on_peak_share - q.uniform_on_peak_share;
+    return span > 0
+      ? Math.max(0, Math.min(1, (q.on_peak_share - q.uniform_on_peak_share) / span))
+      : 0;
   }
-  function hwLabel() {
-    const d = S.hw;
-    if (!d) return "";
-    return d.mode === "ibm"
-      ? `IBM's ${d.backend}, a real quantum computer (run ${d.created.slice(0, 10)}${d.job_ids ? `, job ${d.job_ids.join(" and ")}` : d.job_id ? `, job ${d.job_id}` : ""})`
-      : `a noisy simulation of IBM's ${String(d.backend).replace(/ \(.*/, "").replace("Fake", "ibm_").toLowerCase()} (a free preview, not the real machine)`;
+  // The hardware run to show for this circuit: the exact N and a when published, otherwise the
+  // best run for this N (its base differs, which the labels say). Null when N has none.
+  function hwFor(N, a) {
+    const runs = (S.hw?.cases ?? []).filter((c) => c.n === N && c.counts && c.quality);
+    return runs.find((c) => c.a === a) ?? runs.sort((x, y) => hwSignal(y) - hwSignal(x))[0] ?? null;
+  }
+  function hwLabel(c) {
+    return c.mode === "ibm"
+      ? `IBM's ${c.backend}, a real quantum computer (run ${String(c.created).slice(0, 10)}${c.job_id ? `, job ${c.job_id}` : ""})`
+      : `a noisy simulation of IBM's ${String(c.backend).replace(/ \(.*/, "").replace("Fake", "ibm_").toLowerCase()} (a free preview, not the real machine)`;
+  }
+  // The first data file put the chip, date and mode at the top for one run; the published
+  // format puts them on each run. Read either.
+  function hwData(d) {
+    if (!Array.isArray(d?.cases)) return null;
+    if (d.format >= 2) return d;
+    const run = { mode: d.mode, backend: d.backend, created: d.created };
+    return { format: 2, cases: d.cases.map((c) => ({ ...run, ...c })) };
   }
   function hwDist(c, T) {
     const P = new Float64Array(T),
@@ -563,25 +583,22 @@ export function mountShorExplorer(root, { hardwareRun, kingstonCircuit }) {
     $("circNote").innerHTML = att.circuit
       ? `Circuit for attempt ${S.sel + 1}, a = ${a}:`
       : `This run got lucky, so the circuit never ran. Below is the circuit it would have used with a = ${a}.`;
-    const hc = att.circuit && hwCase(N, a);
-    const hwHas = S.hw
-      ? [...new Set(S.hw.cases.filter((c) => c.counts).map((c) => c.n))]
-          .map(
-            (n) =>
-              `N = ${n} (a = ${S.hw.cases
-                .filter((c) => c.n === n && c.counts)
-                .map((c) => c.a)
-                .join(", ")})`,
-          )
-          .join(" and ")
-      : "";
-    // Said only when there is something to compare, or when a file the visitor chose has nothing for this run.
-    const sayHw = Boolean(S.hw && att.circuit && (hc || S.hwChosen));
-    $("srcNote").hidden = !sayHw;
-    if (sayHw)
-      $("srcNote").innerHTML = hc
-        ? `This circuit also ran on ${hwLabel()}. Open <b>QFT†</b> in the circuit to compare the real chip's measurements with the perfect ones. On that machine it compiled to <b>${hc.compiled.two_qubit_gates.toLocaleString()} two-qubit gates</b> (depth ${hc.compiled.depth.toLocaleString()}).${N === 15 ? " For N = 15 each multiplier box is a few controlled swaps, and the ×1 boxes are left out." : " Each multiplier box becomes thousands of gates, so noise wipes out the peaks. The most common results are multiples of 128: their low bits are 0 because qubits decay back to 0 during such a long circuit, not because of the period."}`
-        : `The IBM results loaded have no run of this circuit (N = ${N}, a = ${a}) to compare with. They cover ${hwHas}.`;
+    const hc = att.circuit && hwFor(N, a);
+    $("srcNote").hidden = !hc;
+    if (hc) {
+      const which =
+        hc.a === a
+          ? `This circuit also ran on ${hwLabel(hc)}.`
+          : `N = ${N} also ran on ${hwLabel(hc)}, with base a = ${hc.a} instead of this run's a = ${a}.`;
+      const why =
+        hwSignal(hc) >= 0.25
+          ? N === 15
+            ? " For N = 15 each multiplier box is a few controlled swaps, and the ×1 boxes are left out, so the chip can still show the peaks."
+            : ""
+          : ` That is about ${Math.round(hc.compiled.two_qubit_gates / 2000)} times what today's chips can run (about 1,200 to 2,200), so the peaks are lost in noise.`;
+      $("srcNote").innerHTML =
+        `${which} Open <b>QFT†</b> in the circuit to compare the real chip's measurements with the perfect ones. On that machine it compiled to <b>${hc.compiled.two_qubit_gates.toLocaleString()} two-qubit gates</b> (depth ${hc.compiled.depth.toLocaleString()}).${why}`;
+    }
     render();
   }
   function qftSvg(t) {
@@ -730,16 +747,17 @@ ${v === 1 ? `<p>Multiplying by 1 changes nothing, so this gate could be left out
     } else if (k === t + 1) {
       const q = qftSvg(t);
       title = "QFT†, the inverse quantum Fourier transform";
+      const hw = at.circuit ? hwFor(N, a) : null;
       const T = 2 ** t,
         r = order(a, N),
         after = measureProbs(T, r),
         before = new Float64Array(T).fill(1 / T),
         mx = at.circuit ? at.x : null,
         top = Math.max(...after);
-      body = `<p><b>What it does.</b> ${at.circuit && hwCase(N, a) ? "All three charts" : "Both charts"} show how likely each measured value x would be, on the same scale.</p>
+      body = `<p><b>What it does.</b> ${hw ? "All three charts" : "Both charts"} show how likely each measured value x would be, on the same scale.</p>
 ${probChart(before, T, null, `If you measured <b>before</b> QFT†: every x equally likely, 1 in ${T} each (${(100 / T).toFixed(3)}%). The measurement would say nothing.`)}
-${probChart(after, T, mx, `${at.circuit && hwCase(N, a) ? "On a perfect machine, if" : "If"} you measure <b>after</b> QFT†: ${r} peaks, ${Number.isInteger(T / r) ? T / r : "about " + (T / r).toFixed(1)} apart, the tallest about ${(top * 100).toFixed(1)}% likely. Almost every other x is close to 0.${mx !== null ? ` Orange line: this attempt's x = ${mx}.` : ""}`)}
-${at.circuit && hwCase(N, a) ? probChart(hwDist(hwCase(N, a), T), T, null, `${S.hw.mode === "ibm" ? "Measured <b>for real</b>" : "Measured <b>with simulated hardware noise</b>"} after QFT†, on ${hwLabel()}: ${hwCase(N, a).shots} shots. ${Math.round(hwCase(N, a).quality.on_peak_share * 100)}% landed on a peak (a perfect machine: ${Math.round(hwCase(N, a).quality.ideal_on_peak_share * 100)}%; pure noise: ${Math.max(1, Math.round(hwCase(N, a).quality.uniform_on_peak_share * 100))}%). The rest is noise. (This run's x came from the simulator, so it is marked only on the chart above.)`) : ""}
+${probChart(after, T, mx, `${hw ? "On a perfect machine, if" : "If"} you measure <b>after</b> QFT†: ${r} peaks, ${Number.isInteger(T / r) ? T / r : "about " + (T / r).toFixed(1)} apart, the tallest about ${(top * 100).toFixed(1)}% likely. Almost every other x is close to 0.${mx !== null ? ` Orange line: this attempt's x = ${mx}.` : ""}`)}
+${hw ? probChart(hwDist(hw, T), T, null, `${hw.mode === "ibm" ? "Measured <b>for real</b>" : "Measured <b>with simulated hardware noise</b>"} after QFT† on ${hwLabel(hw)}${hw.a === a ? "" : `, for N = ${N} with base a = ${hw.a} (this run used a = ${a}; ${order(hw.a, N) === r ? `both have period r = ${r}, so the peaks sit in the same places` : `its period is ${order(hw.a, N)}, not ${r}, so its peaks sit elsewhere`})`}: ${hw.shots} shots. ${Math.round(hw.quality.on_peak_share * 100)}% landed on ${hw.a === a ? "a peak" : "that circuit's own peaks"} (a perfect machine: ${Math.round(hw.quality.ideal_on_peak_share * 100)}%; pure noise: ${Math.max(1, Math.round(hw.quality.uniform_on_peak_share * 100))}%). The rest is noise. (This run's x came from the simulator, so it is marked only on the chart above.)`) : ""}
 <p>The QFT† takes the repeat hidden in the multiplies (period r = ${r}) and turns it into peaks spaced ${T} ÷ ${r} apart, so a single measurement lands on one and gives the period away.</p>
 <p><b>What's inside.</b> The one block in the main circuit is really these gates, run left to right:</p>${q.svg}
 <p><b>× pairs:</b> ${q.ns} swaps that reverse the wire order. <b>H:</b> Hadamards. <b>R<sub>d</sub>†:</b> ${q.nc} controlled phase rotations. Each turns the phase of its wire back by 360° ÷ 2<sup>d</sup>, only when its orange dot's wire is 1. Bigger d means a smaller turn.</p>
@@ -833,23 +851,6 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
       go(S.stage + 1);
     }, 1400);
   }
-  $("fileHw").onchange = (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    f.text().then((txt) => {
-      try {
-        const d = JSON.parse(txt);
-        if (!Array.isArray(d.cases)) throw new Error("no cases");
-        S.hw = d;
-        S.hwChosen = true;
-        rebuild();
-      } catch (err) {
-        $("srcNote").hidden = false;
-        $("srcNote").textContent =
-          `That file isn't a results file from shor_hardware_run.py (${err.message}).`;
-      }
-    });
-  };
   $("att").onclick = (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
@@ -1023,7 +1024,7 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
   }
 
   S.N = GIVEN.N;
-  S.hw = HW_EMBED;
+  S.hw = hwData(HW_EMBED);
   $("nVal").textContent = String(S.N);
   newRun();
 

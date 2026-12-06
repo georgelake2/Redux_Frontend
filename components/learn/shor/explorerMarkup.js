@@ -7,7 +7,6 @@ export const EXPLORER_MARKUP = `
 
 <div class="controls">
 <div class="field"><span class="flabel">Number factored, N</span><span class="aval" id="nVal"></span></div>
-<div class="field"><label for="fileHw">Compare with IBM results (optional)</label><input type="file" id="fileHw" accept=".json,application/json"></div>
 </div>
 <p class="setup" id="setup"></p>
 <p class="srcnote" id="srcNote" hidden></p>
@@ -95,5 +94,5 @@ export const EXPLORER_MARKUP = `
 <p class="sub" style="margin-top:10px">Rough growth rates with constants left out, so read the gaps between the lines, not exact counts. Trial division: about 2<sup>n/2</sup> divisions. Best classical (general number field sieve): about exp(1.92 · (ln N)<sup>1/3</sup> (ln ln N)<sup>2/3</sup>) operations; its time column is scaled so that RSA-250 costs what it really did. Shor's: about n<sup>3</sup> logical gate steps (schoolbook arithmetic), before the large overhead of error correction. Dots are real: our compiled circuits on ibm_kingston, the RSA-250 classical record (an 829-bit number, factored using a 32-million-core-hour allocation on the JUWELS supercomputer), and Google's 2025 estimate that a 2048-bit RSA number could be factored in under a week with under a million noisy qubits.</p>
 </div>
 
-<p class="foot">Mockup on the georgelake2 fork. The run comes from the Redux page that linked here (quantumsolver's simulator); the decoding is redone in the browser from its a and x. IBM results, the chip view and the scaling panel are saved data.</p>
+<p class="foot">Mockup on the georgelake2 fork. The run comes from the Redux page that linked here (quantumsolver's simulator); the decoding is redone in the browser from its a and x. IBM results (published with the thesis script shor_publish.py), the chip view and the scaling panel are saved data.</p>
 `;
