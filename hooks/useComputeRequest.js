@@ -46,7 +46,6 @@ export const COMPUTE_CANCELLED = "cancelled";
 // if pages/api/redux/[...path].js ever changes them.
 const PROXY_COMPUTE_TIMEOUT_SECONDS = 75;
 const PROXY_BODY_LIMIT_LABEL = "1 MB";
-const PROXY_RATE_LIMIT_PER_MINUTE = 10;
 
 function isAbort(error) {
   return error?.name === "AbortError";
@@ -107,7 +106,7 @@ export function describeComputeFailure(error, subject = "instance") {
       const wait = error.retryAfterSeconds > 0 ? `${error.retryAfterSeconds} seconds` : "a moment";
       return {
         headline: "Too many runs in a row",
-        detail: `This site accepts ${PROXY_RATE_LIMIT_PER_MINUTE} runs a minute so one visitor cannot tie up the backend. Wait ${wait} and try again.`,
+        detail: `This site limits how many requests one visitor can send a minute, so no one can tie up the backend. A single run can send several (one per visualization), so the limit can come sooner than expected. Wait ${wait} and try again.`,
       };
     }
     default:

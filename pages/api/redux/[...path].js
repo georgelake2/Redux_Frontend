@@ -43,14 +43,26 @@ const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 /**
  * Non-GET rate limit: at most `RATE_LIMIT_MAX_REQUESTS` per client per
  * `RATE_LIMIT_WINDOW_MS`. Sized for a person clicking Run or Verify and trying a few
- * solvers, not for scripted traffic.
+ * solvers, not for scripted traffic. It counts requests, not runs: one Run sends a solve
+ * request plus one request per visualization drawn, so a single Run can use several.
+ *
+ * `REDUX_RATE_LIMIT_PER_MINUTE` in the environment sets the limit; 0 turns it off (for
+ * local development and testing). Unset or not a whole number, it stays at 10.
  *
  * Reads are not rate-limited. They are cheap lookups, they are already cached per page
  * load in `lib/redux/index.js`, and limiting them would throttle ordinary catalog
  * browsing for no benefit.
  */
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 10;
+const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 10;
+const RATE_LIMIT_MAX_REQUESTS = parseRateLimit(process.env.REDUX_RATE_LIMIT_PER_MINUTE);
+
+/** The limit from the environment: a whole number of requests, 0 meaning no limit. */
+function parseRateLimit(value) {
+  if (value === undefined || value.trim() === "") return DEFAULT_RATE_LIMIT_MAX_REQUESTS;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_RATE_LIMIT_MAX_REQUESTS;
+}
 
 /**
  * Rate-limit counters, held in this process's memory only.
@@ -270,7 +282,7 @@ export default async function handler(req, res) {
 
   const isRead = req.method === "GET" || req.method === "HEAD";
 
-  if (!isRead) {
+  if (!isRead && RATE_LIMIT_MAX_REQUESTS > 0) {
     const { allowed, retryAfterSeconds } = checkRateLimit(clientKey(req), Date.now());
     if (!allowed) {
       res.setHeader("Retry-After", String(retryAfterSeconds));
