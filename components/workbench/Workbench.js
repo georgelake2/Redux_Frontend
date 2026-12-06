@@ -148,6 +148,19 @@ export default function Workbench({ problem }) {
 
   const selectedSolver = solvers[solverIndex] ?? null;
   const selectedViz = visualizations[vizIndex] ?? null;
+  // Some visualizations draw only certain solvers' runs (RSA's Shor's pictures need the RSA Shor's
+  // solver; see compatibleSolvers in hooks/useProblemDetail.js). Those are greyed out for any
+  // other solver, and Run is held back if the pairing is already chosen (from a link, or by
+  // changing the solver afterwards), instead of running and leaving the picture unchanged.
+  const vizNeeds = (visualization) => {
+    const only = visualization?.compatibleSolvers;
+    if (!only || only.includes(selectedSolver?.className)) return null;
+    const names = only.map(
+      (className) => solvers.find((s) => s.className === className)?.name ?? className,
+    );
+    return names.join(" or ");
+  };
+  const selectedVizNeeds = vizNeeds(selectedViz);
   const reductionsForTarget = reductions.filter((reduction) => reduction.target === targetName);
   const selectedReduction =
     reductionsForTarget.find((reduction) => reduction.className === reductionClassName) ??
@@ -307,7 +320,7 @@ export default function Workbench({ problem }) {
     !hasInstance ||
     Boolean(instanceError) ||
     isRunning ||
-    (mode === "solve" ? !canSolve : !canReduce);
+    (mode === "solve" ? !canSolve || Boolean(selectedVizNeeds) : !canReduce);
 
   function handleRun() {
     if (runDisabled) return;
@@ -558,6 +571,8 @@ export default function Workbench({ problem }) {
     if (solvers.length === 0) modeNote = "No solvers are declared for this problem yet.";
     else if (!canSolve)
       modeNote = "This solver cannot be run: the catalog did not say which backend solver it is.";
+    else if (selectedVizNeeds)
+      modeNote = `${selectedViz.name} only shows runs of the ${selectedVizNeeds} solver. Choose that solver, or another visualization.`;
   } else if (reductions.length === 0) {
     modeNote = `No reductions from ${problem.name} are declared yet.`;
   } else if (!canSolve) {
@@ -668,12 +683,17 @@ export default function Workbench({ problem }) {
 
   const vizTypeControl = selectedViz
     ? {
-        options: visualizations.map((visualization, index) => ({
-          value: String(index),
-          label: visualization.name,
-          tags: visualizationTags(visualization),
-          card: visualizationCard(visualization, "source"),
-        })),
+        options: visualizations.map((visualization, index) => {
+          const needs = mode === "solve" ? vizNeeds(visualization) : null;
+          return {
+            value: String(index),
+            label: visualization.name,
+            tags: visualizationTags(visualization),
+            card: visualizationCard(visualization, "source"),
+            disabled: Boolean(needs) && index !== vizIndex,
+            note: needs ? `Needs the ${needs} solver` : undefined,
+          };
+        }),
         value: String(vizIndex),
         onChange: (value) => setVizIndex(Number(value)),
       }

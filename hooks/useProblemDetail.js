@@ -155,6 +155,12 @@ function buildVisualizations(visualizationClassNames, info, visualizationTypesBy
         "pictureType" in visualizationInfo ? (visualizationInfo.pictureType ?? null) : undefined,
       solverName: visualizationInfo.solver?.solverName ?? null,
       verifierName: visualizationInfo.verifier?.verifierName ?? null,
+      // The class names of the only solvers whose runs it can draw (RSA's Shor's pictures need the
+      // RSA Shor's solver), or null when any solver for the problem will do. The workbench greys
+      // the visualization out for any other solver; Redux refuses that pairing with solver_mismatch.
+      compatibleSolvers: Array.isArray(visualizationInfo.compatibleSolvers)
+        ? visualizationInfo.compatibleSolvers.filter((name) => typeof name === "string")
+        : null,
     };
   });
 }

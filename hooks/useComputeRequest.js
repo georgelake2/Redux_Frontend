@@ -132,6 +132,14 @@ export function describeComputeFailure(error, subject = "instance") {
     };
   }
 
+  if (apiError === "solver_mismatch") {
+    return {
+      headline: "This picture can't show that solver's run",
+      detail:
+        "The visualization only draws runs from particular solvers, and Redux refused this one. Pick a solver the visualization works with, or another visualization.",
+    };
+  }
+
   if (apiError === "unknown_solver" || apiError === "unknown_verifier") {
     return {
       headline: "Redux does not recognise that choice",

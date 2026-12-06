@@ -11,7 +11,10 @@
 //     it for right-aligned dropdowns). Option cards are hover-only: `(hover: none)` hides
 //     them, and keyboard and touch users get the same card from the (i) button instead;
 //   - an (i) button after the label shows the card for the current choice on hover, keyboard
-//     focus or tap (a tap toggles it, Escape closes it).
+//     focus or tap (a tap toggles it, Escape closes it);
+//   - an option can be `disabled`, with a `note` under its name saying why: it stays in the
+//     list (aria-disabled, so arrow keys still reach it and a screen reader reads the note) but
+//     clicking it or pressing Enter on it does nothing.
 //
 // Keyboard and screen readers follow the WAI-ARIA listbox pattern: the button has
 // aria-haspopup="listbox", aria-expanded and aria-controls; opening it moves focus to the
@@ -394,6 +397,8 @@ export default function TaggedSelect({
 
   function pick(index) {
     const option = options[index];
+    // A disabled option stays in the list (with its note) but can't be chosen.
+    if (option?.disabled) return;
     closeList();
     if (option && option.value !== value) onChange(option.value);
   }
@@ -644,8 +649,16 @@ export default function TaggedSelect({
                   id={optionId(index)}
                   role="option"
                   aria-selected={isSelected}
+                  aria-disabled={option.disabled || undefined}
                   aria-labelledby={`${optionId(index)}-name`}
-                  aria-describedby={option.tags?.length ? `${optionId(index)}-tags` : undefined}
+                  aria-describedby={
+                    [
+                      option.note ? `${optionId(index)}-note` : null,
+                      option.tags?.length ? `${optionId(index)}-tags` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
                   data-active={isActive || undefined}
                   onClick={() => pick(index)}
                   onPointerEnter={(event) => {
@@ -676,12 +689,26 @@ export default function TaggedSelect({
                         : "transparent",
                     fontWeight: isSelected ? 700 : 400,
                     fontSize: "0.9375rem",
-                    color: "text.primary",
-                    cursor: "pointer",
+                    color: option.disabled ? "text.secondary" : "text.primary",
+                    cursor: option.disabled ? "not-allowed" : "pointer",
                   }}
                 >
-                  <Box component="span" id={`${optionId(index)}-name`} sx={{ minWidth: 0 }}>
-                    {option.label}
+                  <Box
+                    component="span"
+                    sx={{ minWidth: 0, display: "flex", flexDirection: "column" }}
+                  >
+                    <Box component="span" id={`${optionId(index)}-name`}>
+                      {option.label}
+                    </Box>
+                    {option.note && (
+                      <Box
+                        component="span"
+                        id={`${optionId(index)}-note`}
+                        sx={{ fontSize: "0.8125rem", fontWeight: 400, color: "text.secondary" }}
+                      >
+                        {option.note}
+                      </Box>
+                    )}
                   </Box>
                   <TagList
                     id={`${optionId(index)}-tags`}
