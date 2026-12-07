@@ -16,7 +16,7 @@
 // (booleanSatisfiability: clauses of literals) and it has reductions for Reduce mode.
 
 import { expect, test } from "./fixtures";
-import { gotoProblemDetail, openPanel } from "./helpers";
+import { answerSolveAndVisualize, gotoProblemDetail, openPanel } from "./helpers";
 
 const PROBLEM = "3SAT";
 const NOT_RUN = "Not run yet. Showing the default picture of the instance.";
@@ -25,7 +25,8 @@ const ANSWER = "(x1:True,x2:False,x3:True)";
 // `visualize?` (with the `?`) so it never also catches `visualizeReduction`.
 const VISUALIZE_REQUEST = /\/api\/redux\/ProblemProvider\/visualize\?/;
 const VISUALIZE_REDUCTION_REQUEST = /\/api\/redux\/ProblemProvider\/visualizeReduction/;
-const SOLVE_REQUEST = /\/api\/redux\/ProblemProvider\/solve/;
+// `solve?` (with the `?`) so it never also catches `solveAndVisualize`, which Run uses.
+const SOLVE_REQUEST = /\/api\/redux\/ProblemProvider\/solve\?/;
 const REDUCE_REQUEST = /\/api\/redux\/ProblemProvider\/reduce\?/;
 
 function satFrame(firstColor) {
@@ -51,6 +52,10 @@ async function answerCompute(page) {
     }),
   );
   await page.route(SOLVE_REQUEST, (route) => route.fulfill({ json: ANSWER }));
+  await answerSolveAndVisualize(page, {
+    answer: ANSWER,
+    picture: () => [satFrame("Background"), satFrame("ElementHighlight"), satFrame("Solution")],
+  });
   await page.route(VISUALIZE_REDUCTION_REQUEST, (route) =>
     route.fulfill({ json: [satFrame("Background"), satFrame("Solution")] }),
   );
@@ -289,6 +294,12 @@ test("a problem with nothing this site can draw falls back cleanly", async ({ pa
     await route.fulfill({ response, json: body });
   });
   await page.route(SOLVE_REQUEST, (route) => route.fulfill({ json: ANSWER }));
+  const runAskedFor = [];
+  await answerSolveAndVisualize(page, {
+    answer: ANSWER,
+    picture: () => null,
+    onRequest: (names) => runAskedFor.push(names),
+  });
   let visualizeCalls = 0;
   await page.route(VISUALIZE_REQUEST, (route) => {
     visualizeCalls += 1;
@@ -310,6 +321,7 @@ test("a problem with nothing this site can draw falls back cleanly", async ({ pa
   await openPanel(page, "result", { expect });
   await expect(page.locator("#workbench-result-answer")).toHaveText(ANSWER);
   expect(visualizeCalls).toBe(0);
+  expect(runAskedFor).toEqual([[]]);
 });
 
 test("at phone width the rail is a row of bottom tabs and a panel opens as a bottom sheet", async ({

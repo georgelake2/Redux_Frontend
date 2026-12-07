@@ -12,7 +12,7 @@
 // remove a visualization's `pictureType`, which decides whether the frames request is made.
 
 import { expect, test } from "./fixtures";
-import { gotoProblemDetail } from "./helpers";
+import { answerSolveAndVisualize, gotoProblemDetail } from "./helpers";
 import { DFA_AUTOMATON_FRAMES, DFA_AUTOMATON_LIST, DFA_TABLE_FRAMES } from "./picture-payloads";
 
 const PROBLEM = "DFA Acceptance";
@@ -20,7 +20,8 @@ const TABLE_VIZ = "DFATableVisualization";
 const AUTOMATON_VIZ = "DFAVisualization";
 
 const VISUALIZE_REQUEST = /\/api\/redux\/ProblemProvider\/visualize\?/;
-const SOLVE_REQUEST = /\/api\/redux\/ProblemProvider\/solve/;
+// `solve?` (with the `?`) so it never also catches `solveAndVisualize`, which Run uses.
+const SOLVE_REQUEST = /\/api\/redux\/ProblemProvider\/solve\?/;
 const ALL_INFO_REQUEST = /\/api\/redux\/Navigation\/Batch\/allInfo/;
 
 const PICTURE = "#workbench-source-picture";
@@ -65,6 +66,12 @@ async function answerPictures(page, { tableFrames = DFA_TABLE_FRAMES } = {}) {
     return route.fulfill({ json });
   });
   await page.route(SOLVE_REQUEST, (route) => route.fulfill({ json: "1,2" }));
+  // Run asks for every visualization's picture in one request; each is a frames body.
+  await answerSolveAndVisualize(page, {
+    answer: "1,2",
+    picture: (visualization) => (visualization === TABLE_VIZ ? tableFrames : DFA_AUTOMATON_FRAMES),
+    onRequest: (names) => asked.push(`run ${names.join(",")}`),
+  });
   return asked;
 }
 
@@ -128,8 +135,8 @@ test("the step controls walk a format=frames run, with each step's caption and s
   await expect(page.locator(CAPTION)).toHaveCount(0);
 
   await page.locator("#workbench-run").click();
-  // The run's picture asks for the chosen solver's frames.
-  await expect.poll(() => asked.at(-1)).toBe(`${TABLE_VIZ} frames`);
+  // The run asks for every visualization's frames from one solver run, the table among them.
+  await expect.poll(() => asked.at(-1)).toMatch(new RegExp(`^run .*${TABLE_VIZ}`));
 
   const [first, second, last] = DFA_TABLE_FRAMES.frames;
   const caption = page.locator(`${CAPTION}-text`);
@@ -202,4 +209,34 @@ test("Committed draws apart from Solution, dashed, and has its own Legend entry"
   const legend = page.locator("#workbench-legend-body");
   await expect(legend).toContainText("Committed (kept so far)");
   await expect(legend).toContainText("Solution (answer)");
+});
+
+test("after a Run, another visualization shows the same run without running the solver again", async ({
+  page,
+}) => {
+  await setPictureTypes(page, { [TABLE_VIZ]: "Table", [AUTOMATON_VIZ]: "Automaton" });
+  const asked = await answerPictures(page);
+  await gotoProblemDetail(page, PROBLEM, { expect });
+
+  await page.locator("#workbench-run").click();
+  await expect(page.locator("#workbench-steps-position")).toHaveText("Step 1 of 3");
+  await page.locator("#workbench-steps-next").click();
+  await expect(page.locator("#workbench-steps-position")).toHaveText("Step 2 of 3");
+  const afterRun = asked.length;
+  // One request for the answer and every visualization's picture.
+  expect(asked.filter((request) => request.startsWith("run "))).toHaveLength(1);
+
+  // The automaton picture comes from that same run: no new request, and it is the run's
+  // picture, not the instance before solving.
+  await chooseVisualization(page, "Deterministic Finite Automata Visualization");
+  const picture = page.locator(PICTURE);
+  await expect(picture).toHaveAttribute("data-picture-kind", "frame");
+  await expect(page.locator("#workbench-showing")).not.toContainText("before solving");
+  await expect(page.locator("#workbench-showing")).not.toContainText("Not run yet");
+
+  // Back on the table, the run is still there, from its first step.
+  await chooseVisualization(page, "Deterministic Finite Automata Table Visualization");
+  await expect(picture).toHaveAttribute("data-picture-type", "Table");
+  await expect(page.locator("#workbench-steps-position")).toHaveText("Step 1 of 3");
+  expect(asked.length).toBe(afterRun);
 });

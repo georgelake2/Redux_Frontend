@@ -220,3 +220,29 @@ export async function selectSolverByName(page, solverName, { expect }) {
   // #229 stage 2: the box also shows the solver's tags, so read the name on its own.
   await expect(page.locator("#workbench-solver-value")).toHaveText(solverName);
 }
+
+export const SOLVE_AND_VISUALIZE_REQUEST = /\/api\/redux\/ProblemProvider\/solveAndVisualize/;
+
+/**
+ * Fakes ProblemProvider/solveAndVisualize, the one request Workbench's Run makes: the answer
+ * `answer`, and for each visualization the page asks for, `picture(className)` as the old
+ * /visualize fake would have answered it (a list, or a format=frames body). A list becomes a
+ * frames body with no type, which the page turns back into the same list. `picture` returning
+ * null leaves that visualization out. `onRequest(classNames)` sees each request.
+ */
+export function answerSolveAndVisualize(page, { answer, picture, onRequest }) {
+  return page.route(SOLVE_AND_VISUALIZE_REQUEST, (route) => {
+    const url = new URL(route.request().url());
+    const names = (url.searchParams.get("visualizations") ?? "").split(",").filter(Boolean);
+    onRequest?.(names);
+    const visualizations = {};
+    for (const name of names) {
+      const body = picture(name);
+      if (body == null) continue;
+      visualizations[name] = Array.isArray(body)
+        ? { type: null, payload: body[0] ?? null, frames: body.slice(1) }
+        : body;
+    }
+    return route.fulfill({ json: { solution: answer, visualizations, refused: {} } });
+  });
+}

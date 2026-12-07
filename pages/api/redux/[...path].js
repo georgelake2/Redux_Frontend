@@ -124,6 +124,8 @@ const ALLOWED_ENDPOINTS = new Map([
   ["Navigation/SolverTypes", ["GET", "HEAD"]],
   ["Navigation/SolverComplexityBuckets", ["GET", "HEAD"]],
   ["ProblemProvider/solve", ["POST"]],
+  // One solver run with its answer and every visualization's picture (Workbench's Run).
+  ["ProblemProvider/solveAndVisualize", ["POST"]],
   ["ProblemProvider/verify", ["POST"]],
   ["ProblemProvider/visualize", ["POST"]],
   ["ProblemProvider/visualizeReduction", ["POST"]],
@@ -169,6 +171,7 @@ function allowedMethodsFor(endpoint) {
 /** Endpoints that run an algorithm rather than returning a stored lookup. */
 const COMPUTE_ENDPOINTS = new Set([
   "ProblemProvider/solve",
+  "ProblemProvider/solveAndVisualize",
   "ProblemProvider/verify",
   "ProblemProvider/visualize",
   "ProblemProvider/visualizeReduction",

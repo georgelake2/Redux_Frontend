@@ -18,7 +18,7 @@
 // draw a certificate.
 
 import { expect, test } from "./fixtures";
-import { gotoProblemDetail, openPanel } from "./helpers";
+import { answerSolveAndVisualize, gotoProblemDetail, openPanel } from "./helpers";
 
 const PROBLEM = "3SAT";
 const NOT_RUN = "Not run yet. Showing the default picture of the instance.";
@@ -31,7 +31,8 @@ const DRAWING_REASON = "Redux can't draw a certificate on this picture yet.";
 
 const VISUALIZE_REQUEST = /\/api\/redux\/ProblemProvider\/visualize\?/;
 const VISUALIZE_REDUCTION_REQUEST = /\/api\/redux\/ProblemProvider\/visualizeReduction/;
-const SOLVE_REQUEST = /\/api\/redux\/ProblemProvider\/solve/;
+// `solve?` (with the `?`) so it never also catches `solveAndVisualize`, which Run uses.
+const SOLVE_REQUEST = /\/api\/redux\/ProblemProvider\/solve\?/;
 const REDUCE_REQUEST = /\/api\/redux\/ProblemProvider\/reduce\?/;
 const MAP_REQUEST = /\/api\/redux\/ProblemProvider\/mapSolution/;
 const VERIFY_REQUEST = /\/api\/redux\/ProblemProvider\/verify/;
@@ -64,6 +65,10 @@ async function answerCompute(page) {
     }),
   );
   await page.route(SOLVE_REQUEST, (route) => route.fulfill({ json: ANSWER }));
+  await answerSolveAndVisualize(page, {
+    answer: ANSWER,
+    picture: () => [satFrame("Background"), satFrame("ElementHighlight"), satFrame("Solution")],
+  });
   await page.route(VISUALIZE_REDUCTION_REQUEST, (route) =>
     route.fulfill({ json: [satFrame("Background"), satFrame("Solution")] }),
   );

@@ -45,12 +45,13 @@ import {
 import { useDefaultPicture } from "../../hooks/useDefaultPicture";
 import { useFrameEdits } from "../../hooks/useFrameEdits";
 import { highlightIdsOn, normalizeGadgets } from "../../lib/gadgets";
-import { requestPicture } from "../../lib/pictureRequest";
+import { pictureFromFramesBody } from "../../lib/pictureRequest";
 import {
   REDUX_API_BASE_URL,
   requestMappedSolution,
   requestReducedInstance,
   requestReduction,
+  requestSolveAndVisualize,
   requestSolvedInstance,
 } from "../../lib/redux";
 import ComputeStatus from "../detail/ComputeStatus";
@@ -173,7 +174,15 @@ export default function Workbench({ problem }) {
   const reduceRun = useComputeRequest({ subject: "instance" });
 
   const solveResult = solveRun.status === COMPUTE_DONE ? solveRun.result : null;
-  const pictureResult = pictureRun.status === COMPUTE_DONE ? pictureRun.result : null;
+  // One Run draws every visualization from the same solver run (ProblemProvider/
+  // solveAndVisualize), so switching visualizations afterwards shows that run straight away,
+  // and the Result panel's answer is the run the pictures show.
+  const runPictures = pictureRun.status === COMPUTE_DONE ? pictureRun.result : null;
+  const selectedVizClass = visualizations[vizIndex]?.className;
+  const pictureResult = useMemo(() => {
+    const picture = runPictures?.pictures[selectedVizClass];
+    return picture ? { ...runPictures, ...picture, vizClassName: selectedVizClass } : null;
+  }, [runPictures, selectedVizClass]);
   const reduceResult = reduceRun.status === COMPUTE_DONE ? reduceRun.result : null;
 
   const runPictureCurrent =
@@ -223,10 +232,10 @@ export default function Workbench({ problem }) {
   const mapResult = mapRun.status === COMPUTE_DONE ? mapRun.result : null;
   const mapCurrent = Boolean(mapResult) && reduceCurrent && mapResult.runId === reduceResult.runId;
 
-  // A new run's picture starts at its first step.
-  const [stepsFor, setStepsFor] = useState(pictureRun.result);
-  if (stepsFor !== pictureRun.result) {
-    setStepsFor(pictureRun.result);
+  // A new run's picture, or another visualization of the same run, starts at its first step.
+  const [stepsFor, setStepsFor] = useState(pictureResult);
+  if (stepsFor !== pictureResult) {
+    setStepsFor(pictureResult);
     setCurrentStep(0);
   }
 
@@ -344,29 +353,34 @@ export default function Workbench({ problem }) {
 
     let finished;
     if (mode === "solve") {
-      const visualization = selectedViz;
-      const answer = solveRun.start(async (signal) => {
-        const output = await requestSolvedInstance(
+      // One request runs the solver once for the answer and every visualization's picture.
+      // The solve and picture requests share it; the solve's signal cancels it.
+      let shared;
+      const runOnce = (signal) => {
+        shared ??= requestSolveAndVisualize(
           REDUX_API_BASE_URL,
           solver.className,
           runInstance,
+          visualizations.map((visualization) => visualization.className),
           signal,
         );
+        return shared;
+      };
+      const answer = solveRun.start(async (signal) => {
+        const run = await runOnce(signal);
         succeeded = true;
-        return { output, solverName: solver.name, instance: runInstance, runId };
+        return { output: run.solution, solverName: solver.name, instance: runInstance, runId };
       });
-      const picture = visualization
+      const picture = visualizations.length
         ? pictureRun.start(async (signal) => {
-            // #199: {format, frames} plus, for a format=frames picture, its type and payload.
-            const picture = await requestPicture({
-              visualization,
-              instance: runInstance,
-              solver: solver.className,
-              signal,
-            });
+            const run = await runOnce(signal);
+            const pictures = {};
+            for (const [className, body] of Object.entries(run.visualizations ?? {})) {
+              pictures[className] = pictureFromFramesBody(body);
+            }
             return {
-              ...picture,
-              vizClassName: visualization.className,
+              pictures,
+              refused: run.refused ?? {},
               solverName: solver.name,
               instance: runInstance,
               runId,
