@@ -34,6 +34,36 @@ export const EXPLORER_MARKUP = `
 <div id="dBody"></div>
 </div>
 <div class="now" id="now"></div>
+<div class="panel math">
+<h2 id="mathTitle">From the measurement to the factors</h2>
+<div id="math"></div>
+</div>
+
+<div class="panel scale" id="scale">
+<h2>Why quantum wins eventually</h2>
+<p class="finding" id="scHead"></p>
+<div class="scctl">
+<label for="scBits" class="flabel">Size of the number: <b id="scBitsVal"></b></label>
+<input type="range" id="scBits" min="2" max="11" step="0.01" value="11">
+<div class="scpre" role="group" aria-label="Preset sizes">
+<button data-b="4">N = 15 (4 bits)</button><button data-b="6">N = 55 (6 bits)</button><button data-b="32">32 bits</button><button data-b="829">RSA-250 (829 bits)</button><button data-b="2048">RSA-2048</button>
+</div>
+</div>
+<div class="fig" id="scWrap"><svg id="scFig" role="img" aria-label="Operations needed to factor a number, by size"></svg></div>
+<ol class="sckey">
+<li><span class="mk on">1</span>N = 15 ran on IBM's Kingston chip: about 250 gates, clear peaks.</li>
+<li><span class="mk">2</span>Our N = 55 circuit on the same chip: about 101,000 gates. That is far above the Shor's line (an ideal circuit would need a few hundred) and far above what today's chips can run, so it gave only noise.</li>
+<li><span class="mk on">3</span>RSA-250 (829 bits): factored classically, using a supercomputer.</li>
+<li><span class="mk">4</span>RSA-2048: Google's estimate for Shor's, under a week (not yet possible).</li>
+<li><span class="band" aria-hidden="true"></span>What today's chips can run, measured on three IBM chips (24 Nov 2026): the peaks fade to near-noise somewhere between about 1,200 and 2,200 two-qubit gates (the darker strip), depending on the chip and the day. Anything above the strip gives only noise.</li>
+</ol>
+<div class="scroll"><table class="sct" id="scTab"></table></div>
+<p class="sub" style="margin-top:10px">Rough growth rates with constants left out, so read the gaps between the lines, not exact counts. Trial division: about 2<sup>n/2</sup> divisions. Best classical (general number field sieve): about exp(1.92 · (ln N)<sup>1/3</sup> (ln ln N)<sup>2/3</sup>) operations; its time column is scaled so that RSA-250 costs what it really did. Shor's: about n<sup>3</sup> logical gate steps (schoolbook arithmetic), before the large overhead of error correction. Dots are real: our compiled circuits on ibm_kingston, the RSA-250 classical record (an 829-bit number, factored using a 32-million-core-hour allocation on the JUWELS supercomputer), and Google's 2025 estimate that a 2048-bit RSA number could be factored in under a week with under a million noisy qubits.</p>
+</div>
+
+<section class="hwsec" aria-labelledby="hwTitle">
+<h2 class="hwtitle" id="hwTitle">Real quantum hardware</h2>
+<p class="sub" style="margin:4px 0 0;max-width:80ch">Everything above is the algorithm as textbooks draw it, on a perfect machine. This part shows what happens to the same circuit on a real IBM chip.</p>
 <div class="panel chipp" id="chipP">
 <div class="ph"><h2 id="chipTitle">The same circuit on a real chip</h2><button id="bChip" aria-expanded="true" aria-controls="chipBody">Hide</button></div>
 <p class="sub" id="chipIntro" style="margin:2px 0 0;max-width:80ch"></p>
@@ -64,33 +94,7 @@ export const EXPLORER_MARKUP = `
 <p class="same" id="chipBig" hidden></p>
 </div>
 </div>
-
-<div class="panel math">
-<h2 id="mathTitle">From the measurement to the factors</h2>
-<div id="math"></div>
-</div>
-
-<div class="panel scale" id="scale">
-<h2>Why quantum wins eventually</h2>
-<p class="finding" id="scHead"></p>
-<div class="scctl">
-<label for="scBits" class="flabel">Size of the number: <b id="scBitsVal"></b></label>
-<input type="range" id="scBits" min="2" max="11" step="0.01" value="11">
-<div class="scpre" role="group" aria-label="Preset sizes">
-<button data-b="4">N = 15 (4 bits)</button><button data-b="6">N = 55 (6 bits)</button><button data-b="32">32 bits</button><button data-b="829">RSA-250 (829 bits)</button><button data-b="2048">RSA-2048</button>
-</div>
-</div>
-<div class="fig" id="scWrap"><svg id="scFig" role="img" aria-label="Operations needed to factor a number, by size"></svg></div>
-<ol class="sckey">
-<li><span class="mk on">1</span>N = 15 ran on IBM's Kingston chip: about 250 gates, clear peaks.</li>
-<li><span class="mk">2</span>Our N = 55 circuit on the same chip: about 101,000 gates. That is far above the Shor's line (an ideal circuit would need a few hundred) and far above what today's chips can run, so it gave only noise.</li>
-<li><span class="mk on">3</span>RSA-250 (829 bits): factored classically, using a supercomputer.</li>
-<li><span class="mk">4</span>RSA-2048: Google's estimate for Shor's, under a week (not yet possible).</li>
-<li><span class="band" aria-hidden="true"></span>What today's chips can run, measured on three IBM chips (24 Nov 2026): the peaks fade to near-noise somewhere between about 1,200 and 2,200 two-qubit gates (the darker strip), depending on the chip and the day. Anything above the strip gives only noise.</li>
-</ol>
-<div class="scroll"><table class="sct" id="scTab"></table></div>
-<p class="sub" style="margin-top:10px">Rough growth rates with constants left out, so read the gaps between the lines, not exact counts. Trial division: about 2<sup>n/2</sup> divisions. Best classical (general number field sieve): about exp(1.92 · (ln N)<sup>1/3</sup> (ln ln N)<sup>2/3</sup>) operations; its time column is scaled so that RSA-250 costs what it really did. Shor's: about n<sup>3</sup> logical gate steps (schoolbook arithmetic), before the large overhead of error correction. Dots are real: our compiled circuits on ibm_kingston, the RSA-250 classical record (an 829-bit number, factored using a 32-million-core-hour allocation on the JUWELS supercomputer), and Google's 2025 estimate that a 2048-bit RSA number could be factored in under a week with under a million noisy qubits.</p>
-</div>
+</section>
 
 <p class="foot">Mockup on the georgelake2 fork. The run comes from the Redux page that linked here (quantumsolver's simulator); the decoding is redone in the browser from its a and x. IBM results (published with the thesis script shor_publish.py), the chip view and the scaling panel are saved data.</p>
 `;

@@ -1047,7 +1047,7 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     $("chipBody").hidden = !C || !chip.open;
     if (!C) {
       $("chipIntro").innerHTML =
-        `The circuit above is the textbook version. A real chip can't run a multiplier box or QFT† as single gates: it rebuilds them from a few native gates. There is no chip-level version of the N = ${N} circuit yet.`;
+        `The circuit at the top of the page is the textbook version. A real chip can't run a multiplier box or QFT† as single gates: it rebuilds them from a few native gates. There is no chip-level version of the N = ${N} circuit yet.`;
       return;
     }
     const chipName = C.source === "job" ? `IBM's ${C.backend}` : `IBM's ${C.backend} chip`;
@@ -1060,7 +1060,7 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
         ? ""
         : ` This run used a = ${a}; its compiled circuit isn't saved, but its size is much the same, so this is a = ${found.a}'s.`;
     $("chipIntro").innerHTML =
-      `The circuit above is the textbook version. A real chip can't run ×${a} or QFT† as single gates: it rebuilds them from a few native gates on physical qubits. ${what}${other}`;
+      `The circuit at the top of the page is the textbook version. A real chip can't run ×${a} or QFT† as single gates: it rebuilds them from a few native gates on physical qubits. ${what}${other}`;
     const swapShare = C.two_qubit_gates ? Math.round((C.swap_cz / C.two_qubit_gates) * 100) : 0;
     const kinds = Object.keys(C.kinds);
     $("chipTiles").innerHTML =
