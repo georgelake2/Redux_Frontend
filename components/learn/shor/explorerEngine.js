@@ -742,6 +742,132 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
     flush();
     return `<svg class="stripc" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label="All measurement chances laid end to end">${g}</svg>`;
   }
+
+  /* ---------- inside a controlled multiply ---------- */
+  // For N = 15 the multipliers are exact bit moves: 2^4 = 16 = 1 mod 15, so ×2^s rotates the
+  // 4 work bits s places, and ×(15 - 2^s) is that rotation then flipping every bit (−y = 15 − y).
+  // For any other N the box is a general modular multiplier, drawn as a representation.
+  function mul15Plan(v) {
+    const rot = { 1: 0, 2: 1, 4: 2, 8: 3 },
+      neg = { 14: 1, 13: 2, 11: 4, 7: 8 },
+      flip = rot[v] === undefined,
+      base = flip ? neg[v] : v,
+      sh = rot[base],
+      ops = [];
+    if (sh === 1) ops.push(["sw", 2, 3], ["sw", 1, 2], ["sw", 0, 1]);
+    if (sh === 2) ops.push(["sw", 0, 2], ["sw", 1, 3]);
+    if (sh === 3) ops.push(["sw", 0, 1], ["sw", 1, 2], ["sw", 2, 3]);
+    if (flip) for (let i = 0; i < 4; i++) ops.push(["x", i]);
+    return { ops, sh, flip, base };
+  }
+  function mulCircSvg(j, P) {
+    const y = (i) => (i < 0 ? 22 : 62 + i * 30),
+      step = 62,
+      W = 60 + P.ops.length * step + 40,
+      H = y(3) + 20;
+    let g = `<text x="4" y="${y(-1) + 5}" font-size="13" fill="var(--mute)">c${j}</text>`;
+    for (let i = 0; i < 4; i++) g += `<text x="4" y="${y(i) + 5}" font-size="13" fill="var(--mute)">w${i}</text>`;
+    for (let i = -1; i < 4; i++)
+      g += `<line x1="32" x2="${W - 6}" y1="${y(i)}" y2="${y(i)}" stroke="var(--ink)" stroke-width="1.1"/>`;
+    P.ops.forEach((o, n) => {
+      const cx = 60 + n * step + step / 2,
+        r = o[0] === "sw" ? Math.max(o[1], o[2]) : o[1];
+      g += `<line x1="${cx}" x2="${cx}" y1="${y(-1)}" y2="${y(r) + (o[0] === "x" ? 9 : 0)}" stroke="var(--acc)" stroke-width="1.6"/><circle cx="${cx}" cy="${y(-1)}" r="5" fill="var(--acc)"/>`;
+      if (o[0] === "sw")
+        for (const q of [o[1], o[2]])
+          g += `<path d="M${cx - 6} ${y(q) - 6} L${cx + 6} ${y(q) + 6} M${cx + 6} ${y(q) - 6} L${cx - 6} ${y(q) + 6}" stroke="var(--ink)" stroke-width="2"/>`;
+      else
+        g += `<circle cx="${cx}" cy="${y(r)}" r="9" fill="var(--panel)" stroke="var(--ink)" stroke-width="1.5"/><path d="M${cx - 9} ${y(r)} L${cx + 9} ${y(r)} M${cx} ${y(r) - 9} L${cx} ${y(r) + 9}" stroke="var(--ink)" stroke-width="1.5"/>`;
+    });
+    return `<div class="scroll"><svg class="sub-circ" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="The controlled multiply as controlled swaps">${g}</svg></div>`;
+  }
+  // Representation of a general controlled modular multiplier (shift and add): for each work
+  // bit w_i, add v·2^i mod N into a helper register when both c_j and w_i are 1; then swap the
+  // helper with the work register and clear the helper by running the same thing for v⁻¹ backwards.
+  function mulGeneralSvg(j, v, m) {
+    const show = Math.min(m, 6),
+      y = (i) => (i < 0 ? 22 : 56 + i * 26),
+      yh = y(show) + 18,
+      bw = 64,
+      x0 = 60,
+      W = x0 + show * (bw + 10) + 2 * 96 + 30,
+      H = yh + 34;
+    let g = `<text x="4" y="${y(-1) + 5}" font-size="13" fill="var(--mute)">c${j}</text>`;
+    for (let i = 0; i < show; i++) g += `<text x="4" y="${y(i) + 5}" font-size="13" fill="var(--mute)">w${i}</text>`;
+    g += `<text x="4" y="${yh + 5}" font-size="13" fill="var(--mute)">helper</text>`;
+    for (let i = -1; i < show; i++)
+      g += `<line x1="44" x2="${W - 6}" y1="${y(i)}" y2="${y(i)}" stroke="var(--ink)" stroke-width="1.1"/>`;
+    g += `<line x1="56" x2="${W - 6}" y1="${yh - 2}" y2="${yh - 2}" stroke="var(--ink)"/><line x1="56" x2="${W - 6}" y1="${yh + 2}" y2="${yh + 2}" stroke="var(--ink)"/>`;
+    for (let i = 0; i < show; i++) {
+      const cx = x0 + i * (bw + 10) + bw / 2,
+        add = (v * 2 ** i) % sim.N;
+      g += `<line x1="${cx}" x2="${cx}" y1="${y(-1)}" y2="${yh - 13}" stroke="var(--acc)" stroke-width="1.5"/><circle cx="${cx}" cy="${y(-1)}" r="5" fill="var(--acc)"/><circle cx="${cx}" cy="${y(i)}" r="5" fill="var(--acc)"/>`;
+      g += `<rect x="${cx - bw / 2}" y="${yh - 13}" width="${bw}" height="26" rx="3" fill="var(--panel)" stroke="var(--ink)"/><text x="${cx}" y="${yh + 5}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">+${add}</text>`;
+    }
+    let xs = x0 + show * (bw + 10);
+    for (const [lab, top] of [["swap", y(0) - 12], ["clear", yh - 13]]) {
+      g += `<rect x="${xs}" y="${top}" width="86" height="${yh + 13 - top}" rx="3" fill="var(--panel)" stroke="var(--ink)" stroke-dasharray="${lab === "clear" ? "4 3" : "0"}"/><text x="${xs + 43}" y="${(top + yh + 13) / 2 + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">${lab}</text>`;
+      xs += 96;
+    }
+    return `<div class="scroll"><svg class="sub-circ" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="A representation of a general controlled modular multiplier">${g}</svg></div>${m > show ? `<p class="sub">Showing the first ${show} of ${m} work bits.</p>` : ""}`;
+  }
+  function mulBits(j, v, P) {
+    const { N, m } = sim,
+      yIn = Math.min(Math.max(S.mulY ?? 4, 1), N - 1),
+      c = S.mulC ?? 1,
+      out = c ? (yIn * v) % N : yIn,
+      bitsOf = (n) => [...Array(m).keys()].map((i) => (n >> i) & 1),
+      inb = bitsOf(yIn),
+      outb = bitsOf(out),
+      cell = 46,
+      bx = (i) => 54 + (m - 1 - i) * cell,
+      Y1 = 30,
+      Y2 = 112,
+      W = bx(0) + 150,
+      dest = (i) => (P && c ? (i + P.sh) % 4 : i);
+    let g = `<text x="4" y="${Y1 + 5}" font-size="13" fill="var(--mute)">in</text><text x="4" y="${Y2 + 5}" font-size="13" fill="var(--mute)">out</text>`;
+    if (P)
+      for (let i = 0; i < m; i++) {
+        const moved = dest(i) !== i;
+        g += `<line x1="${bx(i)}" y1="${Y1 + 15}" x2="${bx(dest(i))}" y2="${Y2 - 15}" stroke="${moved ? "var(--acc)" : "var(--line)"}" stroke-width="${moved ? 2 : 1}"/>`;
+      }
+    for (const [Y, b, lbl] of [
+      [Y1, inb, Y1 - 20],
+      [Y2, outb, Y2 + 30],
+    ])
+      for (let i = 0; i < m; i++)
+        g += `<rect x="${bx(i) - 18}" y="${Y - 15}" width="36" height="30" rx="5" fill="${b[i] ? "var(--ink)" : "var(--panel)"}" stroke="var(--line)"/><text x="${bx(i)}" y="${Y + 6}" text-anchor="middle" font-size="16" font-weight="600" fill="${b[i] ? "var(--bg)" : "var(--ink)"}">${b[i]}</text><text x="${bx(i)}" y="${lbl}" text-anchor="middle" font-size="11" fill="var(--mute)">w${i}</text>`;
+    g += `<text x="${bx(0) + 34}" y="${Y1 + 5}" font-size="15" fill="var(--ink)">= ${yIn}</text><text x="${bx(0) + 34}" y="${Y2 + 5}" font-size="15" fill="var(--ink)">= ${out}</text>`;
+    if (P && P.flip && c)
+      g += `<text x="${bx(0) + 34}" y="${(Y1 + Y2) / 2 + 4}" font-size="12" fill="var(--acc-ink)">then flip all ${m}</text>`;
+    const note = !c
+      ? `c${j} is 0, so nothing happens and y stays ${yIn}. In the real circuit c${j} is 0 and 1 at once, so both happen together.`
+      : P
+        ? `${yIn} × ${v} = ${yIn * v}, and ${yIn * v} mod ${N} = <b>${out}</b>. The gates got there by moving${P.flip ? " and flipping" : ""} bits, without doing any arithmetic.`
+        : `${yIn} × ${v} = ${yIn * v}, and ${yIn * v} mod ${N} = <b>${out}</b>. The adders build that up one work bit at a time: ${inb
+            .map((b, i) => (b ? `+${(v * 2 ** i) % N}` : null))
+            .filter(Boolean)
+            .join(" ")} (mod ${N}).`;
+    return `<h3 style="font-size:16px;margin:16px 0 6px">Try it on the bits</h3>
+<div class="meas" style="margin:0 0 6px"><label class="sub" for="mulY">Input y</label><input type="range" id="mulY" min="1" max="${N - 1}" step="1" value="${yIn}" style="flex:1 1 200px;accent-color:var(--acc)"><span class="seg" role="group" aria-label="Control qubit"><button data-mc="1" aria-pressed="${c === 1}">c${j} = 1</button><button data-mc="0" aria-pressed="${c === 0}">c${j} = 0</button></span></div>
+<div class="scroll"><svg class="sub-circ" width="${W}" height="150" viewBox="0 0 ${W} 150" role="img" aria-label="The work bits before and after">${g}</svg></div><p class="why">${note}</p>`;
+  }
+  function mulInside(j, v) {
+    const { N, m } = sim;
+    if (N === 15) {
+      const P = mul15Plan(v),
+        nsw = P.ops.filter((o) => o[0] === "sw").length,
+        nx = P.ops.length - nsw;
+      return `<p><b>Inside the box.</b> ${P.flip ? `${v} = −${P.base} mod 15, so this is ×${P.base}, a rotation of the bits, followed by flipping every bit (−y is 15 − y, which for 4 bits is flipping them all).` : `Multiplying by ${v} = 2<sup>${P.sh}</sup> mod 15 just rotates the 4 work bits ${P.sh} place${P.sh > 1 ? "s" : ""} toward the high end, wrapping around, because 2<sup>4</sup> = 16 = 1 mod 15.`} That takes ${nsw} controlled swap${nsw === 1 ? "" : "s"}${nx ? ` and ${nx} controlled NOTs` : ""}, each acting only when c${j} is 1 (orange dot):</p>
+${mulCircSvg(j, P)}
+<p class="sub">These are the real gates. A controlled swap (Fredkin gate) is itself one Toffoli and two CNOTs on hardware. The shortcut only works because 15 = 16 − 1; demonstrations that lean on tricks like this have been criticised for making factoring look easier than it is.</p>
+${mulBits(j, v, P)}`;
+    }
+    return `<p><b>Inside the box</b> (a representation, not every gate). For N = ${N} the bits can't simply be moved around, so the box is a general multiplier built from additions, like long multiplication: for each work bit w<sub>i</sub> that is 1, add ${v}·2<sup>i</sup> mod ${N} into an empty helper register. Then swap the helper with the work register, and clear the helper by running the same steps for the inverse of ${v} backwards.</p>
+${mulGeneralSvg(j, v, m)}
+<p class="sub">Each +box is a modular adder, itself dozens of smaller gates. Open "Real quantum hardware" at the bottom of the page to see the whole circuit built from the chip's own gates.</p>
+${mulBits(j, v, null)}`;
+  }
   function drawDetail() {
     const k = S.detail;
     if (k === null || k === undefined || k > sim.t + 2) {
@@ -764,8 +890,7 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
         v = mult[j];
       title = `Controlled ×${v} (controlled by c${j})`;
       body = `<p>When c${j} is 1, this gate replaces the number y on the bottom wires with <b>y × ${v} mod ${N}</b>. When c${j} is 0, it does nothing. Here ${v} = ${a}<sup>${2 ** j}</sup> mod ${N}.</p>
-${v === 1 ? `<p>Multiplying by 1 changes nothing, so this gate could be left out.</p>` : `<p>Because ${v} shares no factor with ${N}, no two inputs end up on the same output, so the gate can be undone. Every quantum gate must be reversible like that.</p>`}
-<p><b>Inside the box:</b> real hardware builds a modular multiplier from quantum adder circuits: hundreds of gates even for N = ${N}, so it is drawn as one box here, as in most textbooks.</p>`;
+${v === 1 ? `<p>Multiplying by 1 changes nothing, so this gate has no gates inside it and a real circuit leaves it out.</p>` : `<p>Because ${v} shares no factor with ${N}, no two inputs end up on the same output, so the gate can be undone. Every quantum gate must be reversible like that.</p>${mulInside(j, v)}`}`;
     } else if (k === t + 1) {
       const q = qftSvg(t);
       title = "QFT†, the inverse quantum Fourier transform";
@@ -811,6 +936,17 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     }
     $("dTitle").textContent = title;
     $("dBody").innerHTML = body;
+    if (k >= 1 && k <= t && mult[k - 1] !== 1) {
+      $("mulY").oninput = (e) => {
+        S.mulY = +e.target.value;
+        drawDetail();
+      };
+      for (const b of $("dBody").querySelectorAll("[data-mc]"))
+        b.onclick = () => {
+          S.mulC = +b.dataset.mc;
+          drawDetail();
+        };
+    }
     if (k === t + 2 && at.circuit && S.meas) {
       const d = $("dart"),
         u = S.meas.shot.u;
