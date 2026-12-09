@@ -839,6 +839,95 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     $("math").innerHTML =
       `<ol class="dec">${d.steps.map((x) => `<li><b>${x.title}</b><div class="eqs">${x.eqs.map((e) => `<div>${e}</div>`).join("")}</div><p class="why">${x.note}</p></li>`).join("")}</ol><p class="verdict ${d.ok ? "ok" : "no"}">${d.ok ? `Factors: <span>${N} = ${d.p} × ${d.q}</span>` : d.why.replace("Measure again.", "The algorithm starts over with a new a.").replace("Pick another base a.", "The algorithm starts over with a new a.")}</p>`;
   }
+
+  /* ---------- probabilities after each step ---------- */
+  // Exact, from the textbook circuit: the counting qubits stay flat from the H gates to the
+  // last multiply (each multiply only ties x to a work value); the inverse QFT makes the peaks.
+  function countingProbs(st) {
+    const { T, t, N, a } = sim,
+      P = new Float64Array(T);
+    if (st === 0) P[0] = 1;
+    else if (st <= t + 1) P.fill(1 / T);
+    else return measureProbs(T, order(a, N));
+    return P;
+  }
+  // The work register after the multiplies controlled by c0..cj holds a^(x mod 2^(j+1)) mod N
+  // for an even mix of x, so each value's chance is how often it appears among those powers.
+  function workProbs(st) {
+    const { t, N, a } = sim;
+    if (st < 2) return [[1, 1]];
+    const L = 2 ** (Math.min(st - 2, t - 1) + 1),
+      seen = new Map();
+    let v = 1 % N;
+    for (let k = 0; k < L; k++) {
+      seen.set(v, (seen.get(v) || 0) + 1 / L);
+      v = (v * a) % N;
+    }
+    return [...seen.entries()];
+  }
+  const pct = (p) =>
+    p >= 0.995
+      ? "100%"
+      : p >= 0.1
+        ? `${+(p * 100).toFixed(1)}%`
+        : `${(p * 100).toFixed(p < 0.01 ? 2 : 1)}%`;
+  function drawProbs() {
+    const { T, t, N } = sim,
+      st = S.stage,
+      at = S.run[S.sel],
+      P = countingProbs(st),
+      mark = st === t + 3 && at.circuit ? at.x : null,
+      top = Math.max(...P),
+      bins = Math.min(T, 256),
+      bw = 1000 / bins,
+      bin = (x) => Math.floor((x * bins) / T),
+      bstr = (x) => x.toString(2).padStart(t, "0"),
+      flat = st >= 1 && st <= t + 1;
+    let g = "";
+    for (let b = 0; b < bins; b++) {
+      const x0 = Math.floor((b * T) / bins),
+        x1 = Math.max(Math.floor(((b + 1) * T) / bins), x0 + 1);
+      let m = 0,
+        mx = x0;
+      for (let x = x0; x < x1; x++) if (P[x] > m) [m, mx] = [P[x], x];
+      if (m <= 0) continue;
+      const h = Math.max((m / top) * 100, 1),
+        hot = mark !== null && bin(mark) === b,
+        wide = !flat && m / top > 0.2 && bins > 64 ? 2.5 : 0;
+      g += `<rect x="${b * bw - wide}" y="${100 - h}" width="${Math.max(bw * 0.82, 1) + 2 * wide}" height="${h}" fill="${hot ? "var(--acc)" : flat ? "color-mix(in srgb,var(--ink) 22%,transparent)" : "var(--ink)"}"><title>${T === bins ? `${bstr(mx)} (x = ${mx})` : `x = ${x0} to ${x1 - 1}`}: ${pct(m)}</title></rect>`;
+    }
+    $("pcSvg").innerHTML = g;
+    $("pcY").innerHTML =
+      `<span>${pct(top)}</span><span>${pct(top / 2)}</span><span>0%</span>`;
+    $("pcX").innerHTML = [0, T / 4, T / 2, (3 * T) / 4, T - 1]
+      .map((x) => `<span style="left:${((x + 0.5) / T) * 100}%">${x}</span>`)
+      .join("");
+    $("pcLab").innerHTML =
+      `Counting qubits c0 to c${t - 1}: each of the ${T.toLocaleString()} states x`;
+    const ranked = [...P.keys()]
+        .filter((x) => P[x] > 0.02)
+        .sort((u, v) => P[v] - P[u]),
+      shown = ranked.slice(0, 6).sort((u, v) => u - v),
+      list = shown.map((x) => `<code>${bstr(x)}</code> = ${x}`).join(", ");
+    let note;
+    if (st === 0) note = `Certain: ${list}, 100%.`;
+    else if (st <= t + 1)
+      note = `Flat: every state is equally likely, 1 in ${T.toLocaleString()} (${pct(1 / T)}). ${st > 1 ? "The multiplies have not changed these odds." : ""}`;
+    else {
+      const sum = ranked.reduce((u, x) => u + P[x], 0);
+      note = `${ranked.length <= 6 ? `Most likely: ${list} (${pct(sum)} together).` : `${ranked.length} peaks, the tallest ${pct(top)}, ${pct(sum)} together. Hover a bar for its bits.`}${mark !== null ? ` This run measured <b>${bstr(mark)} = ${mark}</b>, in orange.` : ""}`;
+    }
+    $("pcTop").innerHTML = note;
+    const W = workProbs(st);
+    $("pwLab").textContent = `Work register (holds numbers mod ${N})`;
+    $("pwRows").innerHTML =
+      W.length <= 12
+        ? W.map(
+            ([v, p]) =>
+              `<div class="pwr"><b>${v}</b><i><span style="width:${p * 100}%"></span></i><em>${pct(p)}</em></div>`,
+          ).join("")
+        : `<p class="ptop" style="margin:0">Spread over <b>${W.length} values</b>, ${W.every(([, p]) => Math.abs(p - W[0][1]) < 1e-9) ? `${pct(1 / W.length)} each` : `about ${pct(1 / W.length)} each`}.</p>`;
+  }
   function render() {
     const last = sim.t + 3;
     $("scrub").max = last;
@@ -849,6 +938,7 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     $("bPrev").disabled = S.stage === 0;
     $("bNext").disabled = S.stage === last;
     drawCircuit();
+    drawProbs();
     drawMath();
     drawDetail();
   }

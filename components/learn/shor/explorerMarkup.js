@@ -26,6 +26,13 @@ export const EXPLORER_MARKUP = `
 <input type="range" id="scrub" min="0" value="0" aria-label="Playhead position">
 <span class="stepname" id="stepName"></span>
 </div>
+<div class="probs" id="probs" aria-live="polite">
+<div class="ph"><h3>Probabilities after this step</h3><span class="sub">What a measurement here would give, as IBM's simulators show it</span></div>
+<div class="pgrid">
+<div><div class="plab" id="pcLab"></div><div class="pchart"><div class="pyax" id="pcY"></div><svg id="pcSvg" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Probability of each counting-qubit state"></svg><div></div><div class="pxax" id="pcX"></div></div><p class="ptop" id="pcTop"></p></div>
+<div><div class="plab" id="pwLab"></div><div id="pwRows"></div></div>
+</div>
+</div>
 </div>
 
 
