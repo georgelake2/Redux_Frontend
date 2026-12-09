@@ -46,9 +46,13 @@ export function parseExplorerRun(search) {
   return attempts.length ? { N, attempts } : { error: "invalid" };
 }
 
-export function mountShorExplorer(root, { hardwareRun, kingstonCircuit }) {
+export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTopology }) {
   const HW_EMBED = hardwareRun;
-  const CHIP = kingstonCircuit;
+  // Chip-level circuits per "N:a" (thesis script shor_chip_views.py): source "job" is the exact
+  // circuit an IBM job ran, "compiled" is the same circuit compiled for that chip model.
+  const CIRCUITS = hardwareCircuits?.circuits ?? {};
+  const TOPO = chipTopology;
+  const CHIP_QUBITS = Object.keys(TOPO?.pos ?? {}).length;
   const GIVEN = parseExplorerRun(window.location.search);
   if (GIVEN.error) {
     root.innerHTML = `<div class="panel"><h2>${GIVEN.error === "missing" ? "Open this page from a Redux run" : "This link's run couldn't be read"}</h2><p class="sub" style="margin-top:6px;max-width:70ch">The explorer explains one run of Shor's algorithm. Open the <a href="/RSA">RSA</a> problem, choose the <b>RSA Shor's Algorithm</b> solver and the <b>RSA Shor's Algorithm Circuit</b> visualization, press Run, then follow <b>Explore this circuit gate by gate</b> under the circuit.</p></div>`;
@@ -589,6 +593,7 @@ export function mountShorExplorer(root, { hardwareRun, kingstonCircuit }) {
     S.a = a;
     S.t = t;
     sim = { N, a, t, m, T: 2 ** t, mult };
+    renderChip(N, a);
     S.stage = Math.min(S.stage, t + 3);
     $("setup").innerHTML =
       `N = ${N} takes <b>${m} bits</b>, so the circuit uses <b>${m} work qubits</b> to hold numbers mod ${N}, plus <b>${t} counting qubits</b> (twice the bits of N, enough to read the period sharply): <b>${m + t} qubits</b> in all, whatever a is.`;
@@ -911,134 +916,187 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
   };
   const ro = new ResizeObserver(() => drawCircuit());
   ro.observe($("circ").parentElement);
-  /* ---------- what the chip actually runs (compiled circuit from ibm_kingston) ---------- */
-  {
-    const C = CHIP,
-      used = new Set(C.used),
-      isWork = (q) => C.work.includes(q);
-    const role = (q) => (isWork(q) ? "work" : `c${C.meas[q]}`);
-    const czCount = {};
-    for (const [, n, qs] of C.gates)
-      if (n === "cz") {
-        const k = [...qs].sort((a, b) => a - b).join("-");
-        czCount[k] = (czCount[k] || 0) + 1;
-      }
-    function drawMap() {
-      const sx = 52,
-        sy = 34,
-        pad = 26,
-        W = pad * 2 + 15 * sx + 24,
-        H = pad * 2 + 14 * sy + 14;
-      const P = (q) => [pad + C.pos[q][0] * sx, pad + C.pos[q][1] * sy];
-      const svg = $("chipMap");
-      svg.setAttribute("width", W);
-      svg.setAttribute("height", H);
-      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-      let g = "";
-      for (const [u, v] of C.edges) {
-        const [x1, y1] = P(u),
-          [x2, y2] = P(v),
-          n = czCount[`${u}-${v}`] || 0;
-        g += n
-          ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="${2 + Math.sqrt(n) * 0.9}" stroke-linecap="round"><title>${n} cz gates between qubits ${u} and ${v}</title></line>`
-          : `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--line)" stroke-width="1.5"/>`;
-      }
-      for (let q = 0; q < 156; q++) {
-        const [x, y] = P(q);
-        if (!used.has(q)) {
-          g += `<circle cx="${x}" cy="${y}" r="4" fill="var(--line)"><title>qubit ${q}, unused</title></circle>`;
-          continue;
-        }
-        const w = isWork(q);
-        g += `<circle cx="${x}" cy="${y}" r="13" fill="${w ? "var(--panel)" : "var(--ink)"}" stroke="${w ? "var(--acc)" : "var(--ink)"}" stroke-width="3"><title>qubit ${q}: ${w ? "work qubit" : `counting qubit c${C.meas[q]}`}</title></circle>`;
-        g += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="${w ? "var(--ink)" : "var(--bg)"}" pointer-events="none">${q}</text>`;
-        g += `<text x="${x + 15}" y="${y - 11}" text-anchor="start" font-size="12" font-weight="600" fill="${w ? "var(--acc-ink)" : "var(--ink)"}" paint-order="stroke" stroke="var(--panel)" stroke-width="4" pointer-events="none">${role(q)}</text>`;
-      }
-      svg.innerHTML = g;
-    }
-    const rows = [51, 58, 70, 71, 72, 79, 73, 74, 75, 59, 55, 54].filter((q) => used.has(q));
-    const rowOf = Object.fromEntries(rows.map((q, i) => [q, i]));
-    /* lay gates out again in this row order: a cz also blocks the rows its line crosses */
-    const lv = new Array(rows.length).fill(0),
-      sched = C.gates.map(([, n, qs, arg, sw]) => {
-        const rs = qs.map((q) => rowOf[q]),
-          lo = Math.min(...rs),
-          hi = Math.max(...rs);
-        let l = 0;
-        for (let r = lo; r <= hi; r++) l = Math.max(l, lv[r]);
-        for (let r = lo; r <= hi; r++) lv[r] = l + 1;
-        return [l, n, qs, arg, sw];
-      }),
-      depth = Math.max(...lv);
-    let zoom = false;
-    function angle(s) {
-      return s
-        .replace(/\*/g, "")
-        .replace(/pi/g, "π")
-        .replace(/^(-?\d+\.\d{2})\d+$/, "$1");
-    }
-    function drawCmp() {
-      const cw = zoom ? 36 : 7,
-        rh = zoom ? 32 : 16,
-        lab = zoom ? 92 : 78,
-        top = 10,
-        hl = $("hlSwap").checked;
-      const W = lab + depth * cw + 14,
-        H = top + rows.length * rh + 8,
-        y = (q) => top + rowOf[q] * rh + rh / 2;
-      const svg = $("cmpCirc");
-      svg.setAttribute("width", W);
-      svg.setAttribute("height", H);
-      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-      let g = "";
-      for (const q of rows) {
-        g += `<text x="6" y="${y(q) + 4}" font-size="12" font-weight="600" fill="${isWork(q) ? "var(--acc-ink)" : "var(--ink)"}">${role(q)}</text><text x="${zoom ? 46 : 38}" y="${y(q) + 4}" font-size="12" fill="var(--mute)">q${q}</text>`;
-        g += `<line x1="${lab - 4}" x2="${W - 8}" y1="${y(q)}" y2="${y(q)}" stroke="var(--line)" stroke-width="1"/>`;
-      }
-      for (const [l, n, qs, arg, sw] of sched) {
-        const x = lab + l * cw + cw / 2,
-          isSw = hl && sw,
-          col = isSw ? "var(--acc)" : n === "cz" ? "var(--ink)" : "var(--mute)";
-        const tip = `<title>${n}${arg ? `(${angle(arg)})` : ""} on ${qs.map((q) => `q${q} (${role(q)})`).join(" and ")}${sw ? `, part of swap ${sw}` : ""}</title>`;
-        if (n === "cz") {
-          const [a, b] = qs.map(y);
-          g += `<g>${tip}<line x1="${x}" x2="${x}" y1="${a}" y2="${b}" stroke="${col}" stroke-width="${zoom ? 2 : 1.6}"/><circle cx="${x}" cy="${a}" r="${zoom ? 4.5 : 2.6}" fill="${col}"/><circle cx="${x}" cy="${b}" r="${zoom ? 4.5 : 2.6}" fill="${col}"/></g>`;
-        } else if (zoom) {
-          const bw = n === "rz" ? 32 : 24;
-          g += `<g>${tip}<rect x="${x - bw / 2}" y="${y(qs[0]) - 10}" width="${bw}" height="20" rx="3" fill="var(--panel)" stroke="${col}" stroke-width="1.3"/><text x="${x}" y="${y(qs[0]) + 4}" text-anchor="middle" font-size="11" font-weight="600" fill="${isSw ? "var(--acc-ink)" : "var(--ink)"}">${n}</text></g>`;
-        } else {
-          g += `<rect x="${x - 2.5}" y="${y(qs[0]) - 3}" width="5" height="6" rx="1" fill="${n === "rz" ? "var(--line)" : col}" opacity="${n === "rz" ? 1 : 0.75}">${tip}</rect>`;
-        }
-      }
-      for (const q of rows)
-        if (!isWork(q))
-          g += `<text x="${W - 10}" y="${y(q) + 4}" text-anchor="end" font-size="11" fill="var(--mute)">→ c${C.meas[q]}</text>`;
-      svg.innerHTML = g;
-    }
-    let drawn = false;
-    $("bChip").onclick = () => {
-      const open = $("chipBody").hidden;
-      $("chipBody").hidden = !open;
-      $("bChip").textContent = open ? "Hide" : "Show it";
-      $("bChip").setAttribute("aria-expanded", String(open));
-      if (open && !drawn) {
-        drawn = true;
-        drawMap();
-        drawCmp();
-        $("qasmTxt").textContent = C.qasm;
-      }
-    };
-    const setZoom = (z) => {
-      zoom = z;
-      $("zWhole").setAttribute("aria-pressed", String(!z));
-      $("zIn").setAttribute("aria-pressed", String(z));
-      drawCmp();
-      $("cmpScroll").scrollLeft = 0;
-    };
-    $("zWhole").onclick = () => setZoom(false);
-    $("zIn").onclick = () => setZoom(true);
-    $("hlSwap").onchange = drawCmp;
+  /* ---------- the same circuit on a real chip: the gates the chip runs for this run ---------- */
+  // The view for this N and base; for N without one for this base, another base's view of the
+  // same N (its size is much the same), labelled as such. Null when the N has none.
+  function chipFor(N, a) {
+    if (CIRCUITS[`${N}:${a}`]) return { key: `${N}:${a}`, view: CIRCUITS[`${N}:${a}`], a };
+    const other = Object.keys(CIRCUITS).find((k) => k.startsWith(`${N}:`));
+    return other ? { key: other, view: CIRCUITS[other], a: +other.split(":")[1] } : null;
   }
+  const chip = { C: null, key: null, zoom: false, rows: [], sched: [], depth: 0, open: true };
+  const role = (q) => (String(q) in chip.C.meas ? `c${chip.C.meas[q]}` : "work");
+  const isWork = (q) => !(String(q) in chip.C.meas);
+  function drawMap() {
+    const C = chip.C,
+      used = new Set(C.used);
+    const sx = 52,
+      sy = 34,
+      pad = 26,
+      W = pad * 2 + 15 * sx + 24,
+      H = pad * 2 + 14 * sy + 14;
+    const P = (q) => [pad + TOPO.pos[q][0] * sx, pad + TOPO.pos[q][1] * sy];
+    const svg = $("chipMap");
+    svg.setAttribute("width", W);
+    svg.setAttribute("height", H);
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    let g = "";
+    const top = Math.max(1, ...Object.values(C.cz));
+    for (const [u, v] of TOPO.edges) {
+      const [x1, y1] = P(u),
+        [x2, y2] = P(v),
+        n = C.cz[`${Math.min(u, v)}-${Math.max(u, v)}`] || 0;
+      g += n
+        ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="${2 + (Math.sqrt(n) / Math.sqrt(top)) * 9}" stroke-linecap="round"><title>${n.toLocaleString()} cz gates between qubits ${u} and ${v}</title></line>`
+        : `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--line)" stroke-width="1.5"/>`;
+    }
+    for (let q = 0; q < CHIP_QUBITS; q++) {
+      const [x, y] = P(q);
+      if (!used.has(q)) {
+        g += `<circle cx="${x}" cy="${y}" r="4" fill="var(--line)"><title>qubit ${q}, unused</title></circle>`;
+        continue;
+      }
+      const w = isWork(q);
+      g += `<circle cx="${x}" cy="${y}" r="13" fill="${w ? "var(--panel)" : "var(--ink)"}" stroke="${w ? "var(--acc)" : "var(--ink)"}" stroke-width="3"><title>qubit ${q}: ${w ? "work qubit" : `counting qubit ${role(q)}`}</title></circle>`;
+      g += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="${w ? "var(--ink)" : "var(--bg)"}" pointer-events="none">${q}</text>`;
+      g += `<text x="${x + 15}" y="${y - 11}" text-anchor="start" font-size="12" font-weight="600" fill="${w ? "var(--acc-ink)" : "var(--ink)"}" paint-order="stroke" stroke="var(--panel)" stroke-width="4" pointer-events="none">${role(q)}</text>`;
+    }
+    svg.innerHTML = g;
+  }
+  /* lay gates out in chip row order: a cz also blocks the rows its line crosses */
+  function layoutGates() {
+    const C = chip.C;
+    chip.rows = C.rows;
+    const rowOf = Object.fromEntries(chip.rows.map((q, i) => [q, i]));
+    const lv = new Array(chip.rows.length).fill(0);
+    chip.sched = C.gates.map(([, n, qs, arg, sw]) => {
+      const rs = qs.map((q) => rowOf[q]),
+        lo = Math.min(...rs),
+        hi = Math.max(...rs);
+      let l = 0;
+      for (let r = lo; r <= hi; r++) l = Math.max(l, lv[r]);
+      for (let r = lo; r <= hi; r++) lv[r] = l + 1;
+      return [l, n, qs, arg, sw];
+    });
+    chip.depth = Math.max(0, ...lv);
+    chip.rowOf = rowOf;
+  }
+  function angle(a) {
+    return String(a)
+      .replace(/\*/g, "")
+      .replace(/pi/g, "π")
+      .replace(/^(-?\d+\.\d{2})\d+$/, "$1");
+  }
+  function drawCmp() {
+    const C = chip.C;
+    if (!C?.gates) return;
+    const zoom = chip.zoom,
+      cw = zoom ? 36 : 7,
+      rh = zoom ? 32 : 16,
+      lab = zoom ? 92 : 78,
+      top = 10,
+      hl = $("hlSwap").checked;
+    const W = lab + chip.depth * cw + 14,
+      H = top + chip.rows.length * rh + 8,
+      y = (q) => top + chip.rowOf[q] * rh + rh / 2;
+    const svg = $("cmpCirc");
+    svg.setAttribute("width", W);
+    svg.setAttribute("height", H);
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    let g = "";
+    for (const q of chip.rows) {
+      g += `<text x="6" y="${y(q) + 4}" font-size="12" font-weight="600" fill="${isWork(q) ? "var(--acc-ink)" : "var(--ink)"}">${role(q)}</text><text x="${zoom ? 46 : 38}" y="${y(q) + 4}" font-size="12" fill="var(--mute)">q${q}</text>`;
+      g += `<line x1="${lab - 4}" x2="${W - 8}" y1="${y(q)}" y2="${y(q)}" stroke="var(--line)" stroke-width="1"/>`;
+    }
+    for (const [l, n, qs, arg, sw] of chip.sched) {
+      const x = lab + l * cw + cw / 2,
+        isSw = hl && sw,
+        col = isSw ? "var(--acc)" : n === "cz" ? "var(--ink)" : "var(--mute)";
+      const tip = `<title>${n}${arg ? `(${angle(arg)})` : ""} on ${qs.map((q) => `q${q} (${role(q)})`).join(" and ")}${sw ? `, part of swap ${sw}` : ""}</title>`;
+      if (n === "cz") {
+        const [a, b] = qs.map(y);
+        g += `<g>${tip}<line x1="${x}" x2="${x}" y1="${a}" y2="${b}" stroke="${col}" stroke-width="${zoom ? 2 : 1.6}"/><circle cx="${x}" cy="${a}" r="${zoom ? 4.5 : 2.6}" fill="${col}"/><circle cx="${x}" cy="${b}" r="${zoom ? 4.5 : 2.6}" fill="${col}"/></g>`;
+      } else if (zoom) {
+        const bw = n === "rz" ? 32 : 24;
+        g += `<g>${tip}<rect x="${x - bw / 2}" y="${y(qs[0]) - 10}" width="${bw}" height="20" rx="3" fill="var(--panel)" stroke="${col}" stroke-width="1.3"/><text x="${x}" y="${y(qs[0]) + 4}" text-anchor="middle" font-size="11" font-weight="600" fill="${isSw ? "var(--acc-ink)" : "var(--ink)"}">${n}</text></g>`;
+      } else {
+        g += `<rect x="${x - 2.5}" y="${y(qs[0]) - 3}" width="5" height="6" rx="1" fill="${n === "rz" ? "var(--line)" : col}" opacity="${n === "rz" ? 1 : 0.75}">${tip}</rect>`;
+      }
+    }
+    for (const q of chip.rows)
+      if (!isWork(q))
+        g += `<text x="${W - 10}" y="${y(q) + 4}" text-anchor="end" font-size="11" fill="var(--mute)">→ ${role(q)}</text>`;
+    svg.innerHTML = g;
+  }
+  function drawChip() {
+    if (!chip.C || !chip.open) return;
+    drawMap();
+    if (chip.C.gates) {
+      layoutGates();
+      drawCmp();
+      $("qasmTxt").textContent = chip.C.qasm;
+      $("cmpScroll").scrollLeft = 0;
+    }
+  }
+  // Called whenever the shown attempt changes.
+  function renderChip(N, a) {
+    const found = chipFor(N, a);
+    const C = found?.view ?? null;
+    chip.C = C;
+    $("bChip").hidden = !C;
+    $("chipBody").hidden = !C || !chip.open;
+    if (!C) {
+      $("chipIntro").innerHTML =
+        `The circuit above is the textbook version. A real chip can't run a multiplier box or QFT† as single gates: it rebuilds them from a few native gates. There is no chip-level version of the N = ${N} circuit yet.`;
+      return;
+    }
+    const chipName = C.source === "job" ? `IBM's ${C.backend}` : `IBM's ${C.backend} chip`;
+    const what =
+      C.source === "job"
+        ? `This is the exact circuit ${chipName} ran for N = ${N}, a = ${found.a} (job ${C.job_id}, ${String(C.created).slice(0, 10)}), after Qiskit translated it for that chip.`
+        : `This is the circuit for N = ${N}, a = ${found.a} as Qiskit compiles it for ${chipName}: the same compiler settings the hardware runs used.`;
+    const other =
+      found.a === a
+        ? ""
+        : ` This run used a = ${a}; its compiled circuit isn't saved, but its size is much the same, so this is a = ${found.a}'s.`;
+    $("chipIntro").innerHTML =
+      `The circuit above is the textbook version. A real chip can't run ×${a} or QFT† as single gates: it rebuilds them from a few native gates on physical qubits. ${what}${other}`;
+    const swapShare = C.two_qubit_gates ? Math.round((C.swap_cz / C.two_qubit_gates) * 100) : 0;
+    const kinds = Object.keys(C.kinds);
+    $("chipTiles").innerHTML =
+      `<div class="tile2"><b>${kinds.length}</b><span>kinds of gate. The chip knows only ${kinds.join(", ")}.</span></div>
+<div class="tile2"><b>${C.used.length} of ${CHIP_QUBITS}</b><span>qubits used on the chip</span></div>
+<div class="tile2${C.drawable ? "" : " hot"}"><b>${C.gate_count.toLocaleString()}</b><span>gates in total, ${C.two_qubit_gates.toLocaleString()} of them two-qubit (cz)</span></div>
+<div class="tile2 hot"><b>${C.swaps.toLocaleString()} swaps</b><span>${C.swap_cz.toLocaleString()} of the ${C.two_qubit_gates.toLocaleString()} cz gates (${swapShare}%) only move data between neighbors</span></div>`;
+    $("chipGates").hidden = !C.gates;
+    $("chipBig").hidden = Boolean(C.gates);
+    if (!C.gates)
+      $("chipBig").innerHTML =
+        `<b>Too big to draw gate by gate.</b> ${C.two_qubit_gates.toLocaleString()} two-qubit gates is about ${Math.round(C.two_qubit_gates / CHIP_CEILING)} times what today's chips can run before the answer is lost in noise (about 1,200 to 2,200), which is why this N gives only noise on real hardware. The N = 15 circuits are small enough to draw: their multipliers are a few swaps, where a general multiplier needs thousands of gates.`;
+    $("qasmSum").textContent =
+      C.source === "job"
+        ? "Show the file IBM ran (OpenQASM 3)"
+        : "Show the compiled file (OpenQASM 3)";
+    chip.key = found.key;
+    drawChip();
+  }
+  $("bChip").onclick = () => {
+    chip.open = $("chipBody").hidden;
+    $("chipBody").hidden = !chip.open;
+    $("bChip").textContent = chip.open ? "Hide" : "Show it";
+    $("bChip").setAttribute("aria-expanded", String(chip.open));
+    drawChip();
+  };
+  const setZoom = (z) => {
+    chip.zoom = z;
+    $("zWhole").setAttribute("aria-pressed", String(!z));
+    $("zIn").setAttribute("aria-pressed", String(z));
+    drawCmp();
+    $("cmpScroll").scrollLeft = 0;
+  };
+  $("zWhole").onclick = () => setZoom(false);
+  $("zIn").onclick = () => setZoom(true);
+  $("hlSwap").onchange = drawCmp;
 
   S.N = GIVEN.N;
   S.hw = hwData(HW_EMBED);

@@ -6,8 +6,9 @@
 
 import Box from "@mui/material/Box";
 import { useEffect, useRef } from "react";
+import chipTopology from "../../../data/shor/chipTopology.json";
+import hardwareCircuits from "../../../data/shor/hardwareCircuits.json";
 import hardwareRun from "../../../data/shor/hardwareRun.json";
-import kingstonCircuit from "../../../data/shor/kingstonCircuit.json";
 import { mountShorExplorer } from "./explorerEngine";
 import { EXPLORER_MARKUP } from "./explorerMarkup";
 import { EXPLORER_CSS } from "./explorerStyles";
@@ -19,7 +20,7 @@ export default function ShorExplorer() {
     const root = rootRef.current;
     if (!root) return undefined;
     root.innerHTML = EXPLORER_MARKUP;
-    const cleanup = mountShorExplorer(root, { hardwareRun, kingstonCircuit });
+    const cleanup = mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTopology });
     return () => {
       cleanup();
       root.innerHTML = "";

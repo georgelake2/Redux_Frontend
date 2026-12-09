@@ -34,25 +34,16 @@ export const EXPLORER_MARKUP = `
 <div id="dBody"></div>
 </div>
 <div class="now" id="now"></div>
-<div class="panel math">
-<h2 id="mathTitle">From the measurement to the factors</h2>
-<div id="math"></div>
-</div>
-
 <div class="panel chipp" id="chipP">
-<div class="ph"><h2>What the chip actually runs</h2><button id="bChip" aria-expanded="false" aria-controls="chipBody">Show it</button></div>
-<p class="sub" style="margin:2px 0 0;max-width:80ch">The circuit above is the textbook version. A real chip can't run ×7 or QFT† as single gates. This is the circuit IBM's ibm_kingston actually ran for N = 15, a = 7, after Qiskit translated it for that chip.</p>
-<div id="chipBody" hidden>
-<div class="tiles">
-<div class="tile2"><b>4</b><span>kinds of gate. The chip knows only rz, sx, x and cz.</span></div>
-<div class="tile2"><b>12 of 156</b><span>qubits used on the chip</span></div>
-<div class="tile2"><b>1,249</b><span>gates in total, 288 of them two-qubit (cz)</span></div>
-<div class="tile2 hot"><b>30 swaps</b><span>90 of the 288 cz gates (31%) only move data between neighbors</span></div>
-</div>
-<h3>Where it ran on the chip</h3>
-<p class="sub" style="max-width:80ch">Each dot is a qubit and each line is a wire between two neighbors. A two-qubit gate only works across one of these lines. The 12 qubits this circuit used are numbered; thicker lines carried more cz gates.</p>
-<div class="scroll"><svg id="chipMap" role="img" aria-label="ibm_kingston qubit map with the 12 qubits this circuit used highlighted"></svg></div>
-<div class="legend chiplg"><span class="dotk ink"></span>counting qubit (c0 to c7, measured) <span class="dotk work"></span>work qubit (holds y, never measured) <span class="dotk off"></span>unused</div>
+<div class="ph"><h2 id="chipTitle">The same circuit on a real chip</h2><button id="bChip" aria-expanded="true" aria-controls="chipBody">Hide</button></div>
+<p class="sub" id="chipIntro" style="margin:2px 0 0;max-width:80ch"></p>
+<div id="chipBody">
+<div class="tiles" id="chipTiles"></div>
+<h3>Where it runs on the chip</h3>
+<p class="sub" id="chipMapNote" style="max-width:80ch">Each dot is a qubit and each line is a wire between two neighbors. A two-qubit gate only works across one of these lines. The qubits this circuit uses are numbered; thicker lines carry more cz gates.</p>
+<div class="scroll"><svg id="chipMap" role="img" aria-label="IBM chip qubit map with the qubits this circuit uses highlighted"></svg></div>
+<div class="legend chiplg"><span class="dotk ink"></span>counting qubit (measured) <span class="dotk work"></span>work qubit (holds y, never measured) <span class="dotk off"></span>unused</div>
+<div id="chipGates">
 <h3>Every gate, in order</h3>
 <div class="chipctl">
 <div class="seg" role="group" aria-label="Zoom"><button id="zWhole" aria-pressed="true">Whole circuit</button><button id="zIn" aria-pressed="false">Zoom in</button></div>
@@ -67,9 +58,16 @@ export const EXPLORER_MARKUP = `
 <li><b>cz</b> flips the sign when both qubits are 1. It is the only two-qubit gate, and the noisiest one, which is why the scaling panel counts these.</li>
 <li><span class="swk"></span><b>swap</b> (orange) is three cz gates with sx between them. It trades two neighbors' values so that qubits that need to interact end up side by side.</li>
 </ul>
-<p class="same"><b>Same answer.</b> We ran these 1,249 gates on a perfect simulator. They give exactly the textbook result: four peaks, at x = 0, 64, 128 and 192, each 25% likely. Every gate in the textbook circuit has been rebuilt from these four kinds of gate.</p>
-<details class="qasm"><summary>Show the file IBM ran (OpenQASM 3)</summary><pre id="qasmTxt"></pre></details>
+<p class="same"><b>Same answer.</b> Every gate in the textbook circuit above has been rebuilt from these few kinds of gate. On a perfect machine this circuit gives exactly the textbook circuit's peaks; on the real chip, each of these gates adds a little noise.</p>
+<details class="qasm"><summary id="qasmSum">Show the file (OpenQASM 3)</summary><pre id="qasmTxt"></pre></details>
 </div>
+<p class="same" id="chipBig" hidden></p>
+</div>
+</div>
+
+<div class="panel math">
+<h2 id="mathTitle">From the measurement to the factors</h2>
+<div id="math"></div>
 </div>
 
 <div class="panel scale" id="scale">
