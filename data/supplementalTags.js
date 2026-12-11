@@ -342,6 +342,7 @@ export const SUPPLEMENTAL_VISUAL_STYLE = {
   DeutschJozsaD3Visualization: "quantumCircuit",
   DeutschJozsaDefaultVisualization: "quantumCircuit",
   ShorsDefaultVisualization: "quantumCircuit",
+  RSAShorsCircuitVisualization: "quantumCircuit",
   SATGroverVisualization: "quantumCircuit",
   UnstructuredSearchVisualization: "quantumCircuit",
 
@@ -361,6 +362,9 @@ export const SUPPLEMENTAL_VISUAL_STYLE = {
   NFATableVisualization: UNCLASSIFIED,
   SPSPTableVisualization: UNCLASSIFIED,
   SSSPTableVisualization: UNCLASSIFIED,
+  RSAKnowledgeTableVisualization: UNCLASSIFIED,
+  RSAShorsAttemptsVisualization: UNCLASSIFIED,
+  RSAShorsDecodingVisualization: UNCLASSIFIED,
 
   // -- Unimplemented: no renderer registered, nothing to classify --
   ConvexHullVisualization: UNCLASSIFIED,

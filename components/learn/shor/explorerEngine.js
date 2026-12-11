@@ -18,6 +18,7 @@
 // data/shor/hardwareRun.json, which the thesis script shor_publish.py writes: the best-signal
 // IBM run per N and base a, each with its own chip, date and job.
 
+
 /**
  * The run in the page's query string, or `{ error }` when there is none or it can't be read.
  * @returns {{ N: number, attempts: {a: number, x: number|null}[] } | { error: string }}
@@ -43,7 +44,16 @@ export function parseExplorerRun(search) {
     if (x !== null && x >= 2 ** t) return { error: "invalid" };
     attempts.push({ a, x });
   }
-  return attempts.length ? { N, attempts } : { error: "invalid" };
+  if (!attempts.length) return { error: "invalid" };
+  // Optional: the public key and the intercepted ciphertexts, so the page can end by reading the
+  // message. A link without them (or with unreadable ones) still explains the run, just not that part.
+  const e = Number(query.get("e"));
+  const c = (query.get("c") ?? "").split(",").filter(Boolean).map(Number);
+  const key =
+    Number.isInteger(e) && e > 1 && e < N && c.length && c.every((v) => Number.isInteger(v) && v >= 0 && v < N)
+      ? { e, c, text: query.get("text") === "1" }
+      : null;
+  return { N, attempts, key };
 }
 
 export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTopology }) {
@@ -135,7 +145,7 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
   }
   function hwLabel(c) {
     return c.mode === "ibm"
-      ? `IBM's ${c.backend}, a real quantum computer (run ${String(c.created).slice(0, 10)}${c.job_id ? `, job ${c.job_id}` : ""})`
+      ? `IBM's ${c.backend}, a real quantum computer (run ${String(c.created).slice(0, 10)})`
       : `a noisy simulation of IBM's ${String(c.backend).replace(/ \(.*/, "").replace("Fake", "ibm_").toLowerCase()} (a free preview, not the real machine)`;
   }
   // The first data file put the chip, date and mode at the top for one run; the published
@@ -239,12 +249,20 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
         `${a}${sup(c)} mod ${N} = ${powmod(a, c, N)}   ${powmod(a, c, N) === 1 ? "← yes, equals 1" : "(not 1)"}`,
     );
     if (!r) {
+      // Which peak was the shot nearest? The peak at 0 (s = 0) is a real peak but says nothing
+      // about the period, so it gets its own wording; anywhere else, the shot fell between peaks.
+      const period = order(a, N),
+        sNear = Math.round((x * period) / T) % period,
+        why =
+          sNear === 0
+            ? "This shot landed on or next to the peak at 0, which says nothing about the period."
+            : "This shot landed between peaks.";
       st(
         "Test the candidates: does a" + sup("k") + " mod N equal 1?",
         tests.length ? tests : ["no candidates to test"],
-        "None works, so this shot landed between peaks.",
+        `None works. ${why}`,
       );
-      return { steps, ok: false, why: "This shot landed between peaks. Measure again." };
+      return { steps, ok: false, why: `${why} Measure again.` };
     }
     st(
       "Test the candidates: does a" + sup("k") + " mod N equal 1?",
@@ -267,7 +285,7 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
         `${a}${sup(r)} = ${a}${sup(r / 2)} × ${a}${sup(r / 2)}, and step 3 found ${a}${sup(r)} mod ${N} = 1`,
         `so h × h mod ${N} = 1 too.  Check: ${h} × ${h} = ${sq}, and ${sq} ÷ ${N} = ${Math.floor(sq / N)} remainder 1`,
       ],
-      `h is a number whose square leaves a remainder of 1 when divided by ${N}. That one fact is all step 5 needs.`,
+      `h is ${a} raised to half the period: halfway round the repeat. Its square is a full period, so it leaves a remainder of 1 when divided by ${N}. That one fact is all step 5 needs.`,
     );
     if (h === N - 1)
       return {
@@ -285,7 +303,7 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
         `gcd(${h - 1}, ${N}) = ${p}`,
         `gcd(${h + 1}, ${N}) = ${q}`,
       ],
-      `${N} divides ${h - 1} × ${h + 1} but neither number on its own, so each one holds part of ${N}. The gcd pulls that part out.`,
+      `${N} divides ${h - 1} × ${h + 1} but neither number on its own, so each one holds part of ${N}. The gcd (greatest common divisor, the biggest number that divides both) pulls that part out. How often does this work? For N made of two primes, at least half of all bases a have an even period with h ≠ N − 1, so a few attempts are almost always enough.`,
     );
     return { steps, ok: true, r, p: Math.min(p, q), q: Math.max(p, q) };
   }
@@ -430,8 +448,6 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
     const lnN = n * Math.LN2;
     return (Math.cbrt(64 / 9) * Math.cbrt(lnN) * Math.log(lnN) ** (2 / 3)) / Math.LN10;
   };
-  // For the time column only: scale the sieve so RSA-250 (829 bits) costs what it really did, 32 million core-hours at a billion operations a second.
-  const GNFS_CAL = Math.log10(32e6 * 3600 * 1e9) - gnfsRaw(829);
   const scale = {
     trial: (n) => (n / 2) * LOG10_2,
     gnfs: (n) => gnfsRaw(n),
@@ -504,8 +520,16 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
     g += `<text x="${X(400)}" y="${Y(scale.shor(400)) - 12}" text-anchor="middle" style="fill:var(--acc-ink)" font-weight="700">Shor's</text>`;
     const dot = (b, l, num, ok) =>
       `<circle cx="${X(b)}" cy="${Y(l)}" r="10" fill="${ok ? "var(--acc)" : "var(--panel)"}" stroke="${ok ? "var(--acc)" : "var(--acc-ink)"}" stroke-width="2"/><text x="${X(b)}" y="${Y(l) + 4}" text-anchor="middle" font-size="12" font-weight="700" style="fill:${ok ? "#fff" : "var(--acc-ink)"};stroke:none">${num}</text>`;
-    g += dot(4, Math.log10(250), 1, true);
-    g += dot(6, Math.log10(101000), 2, false);
+    // The two hardware dots use the published runs' own two-qubit gate counts, the same numbers
+    // the rest of the page quotes for those runs.
+    const run15 = hwFor(15, 2),
+      run55 = hwFor(55, 2),
+      g15 = run15?.compiled.two_qubit_gates ?? 250,
+      g55 = run55?.compiled.two_qubit_gates ?? 101000;
+    g += dot(4, Math.log10(g15), 1, true);
+    g += dot(6, Math.log10(g55), 2, false);
+    $("scK1").textContent = `N = 15 ran on IBM's ${(run15?.backend ?? "ibm_kingston").replace(/^ibm_(.)/, (_, c) => c.toUpperCase())} chip: ${g15.toLocaleString()} two-qubit gates, clear peaks.`;
+    $("scK2").textContent = `Our N = 55 circuit on the same chip: ${g55.toLocaleString()} two-qubit gates.`;
     g += dot(829, scale.gnfs(829), 3, true);
     g += dot(2048, scale.shor(2048), 4, false);
     g += `<line x1="${X(n)}" x2="${X(n)}" y1="${padT}" y2="${padT + ih}" stroke="var(--acc)" stroke-width="2" stroke-dasharray="2 3"/>`;
@@ -513,17 +537,18 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
     const t = scale.trial(n),
       f = scale.gnfs(n),
       q = scale.shor(n),
-      best = Math.min(t, f);
+      best = Math.min(t, f),
+      bestName = t <= f ? "trial division" : "the number field sieve";
     $("scBitsVal").textContent =
       `${n} bits${n === 4 ? " (like 15)" : n === 6 ? " (like 55)" : n === 829 ? " (RSA-250)" : n === 2048 ? " (RSA-2048)" : ""}`;
     $("scHead").innerHTML =
       q < best
-        ? `At ${n} bits, Shor's needs about ${fmtPow(q)} steps; the best classical method needs about ${fmtPow(best)}: <em>${fmtPow(best - q)} times more</em>.`
-        : `At ${n} bits, classical is still cheaper (about ${fmtPow(best)} steps against ${fmtPow(q)} for Shor's). Shor's pulls ahead past about ${crossBits()} bits, and the gap then grows enormously.`;
+        ? `At ${n} bits, Shor's needs about ${fmtPow(q)} steps; the best classical method here, ${bestName}, needs about ${fmtPow(best)}: <em>${fmtPow(best - q)} times more</em>.`
+        : `At ${n} bits, classical is still cheaper (${bestName}: about ${fmtPow(best)} steps against ${fmtPow(q)} for Shor's). Shor's pulls ahead past about ${crossBits()} bits, and the gap then grows enormously.`;
     $("scTab").innerHTML =
       `<thead><tr><th>Method</th><th>Operations, about</th><th>One computer, a billion operations a second</th></tr></thead><tbody>
 <tr><td>Trial division (try every divisor)</td><td class="n">${fmtPow(t)}</td><td>${fmtTime(t)}</td></tr>
-<tr><td>Best classical (number field sieve)</td><td class="n">${fmtPow(f)}</td><td>${fmtTime(Math.max(0, f + GNFS_CAL))}, scaled from the real RSA-250 effort</td></tr>
+<tr><td>Number field sieve (the best classical method for large numbers)</td><td class="n">${fmtPow(f)}</td><td>${fmtTime(f)}</td></tr>
 <tr><td><b>Shor's</b>, on an error-corrected quantum computer</td><td class="n">${fmtPow(q)}</td><td>${n >= 1024 ? "Google estimates under a week for 2048 bits, counting error-correction overhead" : "fast in principle, but needs error correction; today’s noisy chips stop at about N = 15"}</td></tr></tbody>`;
     $("scBits").value = Math.log2(n);
   }
@@ -594,6 +619,8 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
     S.t = t;
     sim = { N, a, t, m, T: 2 ** t, mult };
     renderChip(N, a);
+    drawSimNote();
+    drawHwHead();
     S.stage = Math.min(S.stage, t + 3);
     $("setup").innerHTML =
       `N = ${N} takes <b>${m} bits</b>, so the circuit uses <b>${m} work qubits</b> to hold numbers mod ${N}, plus <b>${t} counting qubits</b> (twice the bits of N, enough to read the period sharply): <b>${m + t} qubits</b> in all, whatever a is.`;
@@ -613,13 +640,14 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
         hc.a === a
           ? `This circuit also ran on ${hwLabel(hc)}.`
           : `N = ${N} also ran on ${hwLabel(hc)}, with base a = ${hc.a} instead of this run's a = ${a}.`;
-      const why = !hwNoisy(hc)
+      const chip = chipFor(N, a),
+        why = !hwNoisy(hc)
         ? N === 15
           ? " For N = 15 each multiplier box is a few controlled swaps, and the ×1 boxes are left out, so the chip can still show the peaks."
           : ""
         : ` That is about ${Math.round(hc.compiled.two_qubit_gates / 2000)} times what today's chips can run (about 1,200 to 2,200), so the peaks are lost in noise.`;
       $("srcNote").innerHTML =
-        `${which} Open <b>QFT†</b> in the circuit to compare the real chip's measurements with the perfect ones. On that machine it compiled to <b>${hc.compiled.two_qubit_gates.toLocaleString()} two-qubit gates</b> (depth ${hc.compiled.depth.toLocaleString()}).${why}`;
+        `${which} Open <b>QFT†</b> in the circuit to compare the real chip's measurements with the perfect ones. On that machine it compiled to <b>${hc.compiled.two_qubit_gates.toLocaleString()} two-qubit gates</b> (depth ${hc.compiled.depth.toLocaleString()}).${why}${chip ? ` The real chip circuit${chip.a === a ? "" : ` for a = ${chip.a}`} is in <a href="#hardware">Real quantum hardware</a> at the bottom of the page.` : ""}`;
     }
     render();
   }
@@ -743,130 +771,129 @@ export function mountShorExplorer(root, { hardwareRun, hardwareCircuits, chipTop
     return `<svg class="stripc" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label="All measurement chances laid end to end">${g}</svg>`;
   }
 
-  /* ---------- inside a controlled multiply ---------- */
-  // For N = 15 the multipliers are exact bit moves: 2^4 = 16 = 1 mod 15, so ×2^s rotates the
-  // 4 work bits s places, and ×(15 - 2^s) is that rotation then flipping every bit (−y = 15 − y).
-  // For any other N the box is a general modular multiplier, drawn as a representation.
-  function mul15Plan(v) {
+  /* ---------- inside a controlled multiply, drawn like IBM's Shor's tutorial ---------- */
+  // N = 15: ×2^s mod 15 rotates the 4 work bits (2^4 = 16 = 1 mod 15), so it is a few swaps,
+  // each drawn as 3 CNOTs; ×(15 − 2^s) is that rotation then a NOT on every bit (−y = 15 − y).
+  // Other N have no such shortcut, so the box stays one labelled gate.
+  function mul15Ops(v) {
     const rot = { 1: 0, 2: 1, 4: 2, 8: 3 },
       neg = { 14: 1, 13: 2, 11: 4, 7: 8 },
       flip = rot[v] === undefined,
       base = flip ? neg[v] : v,
       sh = rot[base],
+      swaps = sh === 1 ? [[2, 3], [1, 2], [0, 1]] : sh === 2 ? [[1, 3], [0, 2]] : sh === 3 ? [[0, 1], [1, 2], [2, 3]] : [],
       ops = [];
-    if (sh === 1) ops.push(["sw", 2, 3], ["sw", 1, 2], ["sw", 0, 1]);
-    if (sh === 2) ops.push(["sw", 0, 2], ["sw", 1, 3]);
-    if (sh === 3) ops.push(["sw", 0, 1], ["sw", 1, 2], ["sw", 2, 3]);
-    if (flip) for (let i = 0; i < 4; i++) ops.push(["x", i]);
-    return { ops, sh, flip, base };
+    for (const [p, q] of swaps) ops.push({ c: [p], x: q }, { c: [q], x: p }, { c: [p], x: q });
+    if (flip) for (let i = 0; i < 4; i++) ops.push({ c: [], x: i });
+    return { ops, sh, flip, base, swaps: swaps.length };
   }
-  function mulCircSvg(j, P) {
-    const y = (i) => (i < 0 ? 22 : 62 + i * 30),
-      step = 62,
-      W = 60 + P.ops.length * step + 40,
-      H = y(3) + 20;
-    let g = `<text x="4" y="${y(-1) + 5}" font-size="13" fill="var(--mute)">c${j}</text>`;
-    for (let i = 0; i < 4; i++) g += `<text x="4" y="${y(i) + 5}" font-size="13" fill="var(--mute)">w${i}</text>`;
-    for (let i = -1; i < 4; i++)
-      g += `<line x1="32" x2="${W - 6}" y1="${y(i)}" y2="${y(i)}" stroke="var(--ink)" stroke-width="1.1"/>`;
-    P.ops.forEach((o, n) => {
-      const cx = 60 + n * step + step / 2,
-        r = o[0] === "sw" ? Math.max(o[1], o[2]) : o[1];
-      g += `<line x1="${cx}" x2="${cx}" y1="${y(-1)}" y2="${y(r) + (o[0] === "x" ? 9 : 0)}" stroke="var(--acc)" stroke-width="1.6"/><circle cx="${cx}" cy="${y(-1)}" r="5" fill="var(--acc)"/>`;
-      if (o[0] === "sw")
-        for (const q of [o[1], o[2]])
-          g += `<path d="M${cx - 6} ${y(q) - 6} L${cx + 6} ${y(q) + 6} M${cx + 6} ${y(q) - 6} L${cx - 6} ${y(q) + 6}" stroke="var(--ink)" stroke-width="2"/>`;
-      else
-        g += `<circle cx="${cx}" cy="${y(r)}" r="9" fill="var(--panel)" stroke="var(--ink)" stroke-width="1.5"/><path d="M${cx - 9} ${y(r)} L${cx + 9} ${y(r)} M${cx} ${y(r) - 9} L${cx} ${y(r) + 9}" stroke="var(--ink)" stroke-width="1.5"/>`;
+  // rows: wire labels top to bottom; ops: {c:[rows], x:row} (NOT with controls) or {c:[rows], box:[from,to], label}
+  function gateSvg(rows, ops) {
+    const lab = 44,
+      cw = 46,
+      rowH = 36,
+      top = 30,
+      W = lab + ops.reduce((u, o) => u + (o.box ? 120 : cw), 0) + 24,
+      H = top + rows.length * rowH + (ops.some((o) => o.empty) ? 14 : 0),
+      y = (r) => top + r * rowH;
+    let g = "",
+      x = lab + 12;
+    rows.forEach((name, r) => {
+      g += `<text x="4" y="${y(r) + 5}" font-size="14" font-style="italic" fill="var(--ink)">${name}</text><line x1="${lab - 4}" x2="${W - 6}" y1="${y(r)}" y2="${y(r)}" stroke="var(--ink)" stroke-width="1.3"/>`;
     });
-    return `<div class="scroll"><svg class="sub-circ" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="The controlled multiply as controlled swaps">${g}</svg></div>`;
-  }
-  // Representation of a general controlled modular multiplier (shift and add): for each work
-  // bit w_i, add v·2^i mod N into a helper register when both c_j and w_i are 1; then swap the
-  // helper with the work register and clear the helper by running the same thing for v⁻¹ backwards.
-  function mulGeneralSvg(j, v, m) {
-    const show = Math.min(m, 6),
-      y = (i) => (i < 0 ? 22 : 56 + i * 26),
-      yh = y(show) + 18,
-      bw = 64,
-      x0 = 60,
-      W = x0 + show * (bw + 10) + 2 * 96 + 30,
-      H = yh + 34;
-    let g = `<text x="4" y="${y(-1) + 5}" font-size="13" fill="var(--mute)">c${j}</text>`;
-    for (let i = 0; i < show; i++) g += `<text x="4" y="${y(i) + 5}" font-size="13" fill="var(--mute)">w${i}</text>`;
-    g += `<text x="4" y="${yh + 5}" font-size="13" fill="var(--mute)">helper</text>`;
-    for (let i = -1; i < show; i++)
-      g += `<line x1="44" x2="${W - 6}" y1="${y(i)}" y2="${y(i)}" stroke="var(--ink)" stroke-width="1.1"/>`;
-    g += `<line x1="56" x2="${W - 6}" y1="${yh - 2}" y2="${yh - 2}" stroke="var(--ink)"/><line x1="56" x2="${W - 6}" y1="${yh + 2}" y2="${yh + 2}" stroke="var(--ink)"/>`;
-    for (let i = 0; i < show; i++) {
-      const cx = x0 + i * (bw + 10) + bw / 2,
-        add = (v * 2 ** i) % sim.N;
-      g += `<line x1="${cx}" x2="${cx}" y1="${y(-1)}" y2="${yh - 13}" stroke="var(--acc)" stroke-width="1.5"/><circle cx="${cx}" cy="${y(-1)}" r="5" fill="var(--acc)"/><circle cx="${cx}" cy="${y(i)}" r="5" fill="var(--acc)"/>`;
-      g += `<rect x="${cx - bw / 2}" y="${yh - 13}" width="${bw}" height="26" rx="3" fill="var(--panel)" stroke="var(--ink)"/><text x="${cx}" y="${yh + 5}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">+${add}</text>`;
-    }
-    let xs = x0 + show * (bw + 10);
-    for (const [lab, top] of [["swap", y(0) - 12], ["clear", yh - 13]]) {
-      g += `<rect x="${xs}" y="${top}" width="86" height="${yh + 13 - top}" rx="3" fill="var(--panel)" stroke="var(--ink)" stroke-dasharray="${lab === "clear" ? "4 3" : "0"}"/><text x="${xs + 43}" y="${(top + yh + 13) / 2 + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">${lab}</text>`;
-      xs += 96;
-    }
-    return `<div class="scroll"><svg class="sub-circ" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="A representation of a general controlled modular multiplier">${g}</svg></div>${m > show ? `<p class="sub">Showing the first ${show} of ${m} work bits.</p>` : ""}`;
-  }
-  function mulBits(j, v, P) {
-    const { N, m } = sim,
-      yIn = Math.min(Math.max(S.mulY ?? 4, 1), N - 1),
-      c = S.mulC ?? 1,
-      out = c ? (yIn * v) % N : yIn,
-      bitsOf = (n) => [...Array(m).keys()].map((i) => (n >> i) & 1),
-      inb = bitsOf(yIn),
-      outb = bitsOf(out),
-      cell = 46,
-      bx = (i) => 54 + (m - 1 - i) * cell,
-      Y1 = 30,
-      Y2 = 112,
-      W = bx(0) + 150,
-      dest = (i) => (P && c ? (i + P.sh) % 4 : i);
-    let g = `<text x="4" y="${Y1 + 5}" font-size="13" fill="var(--mute)">in</text><text x="4" y="${Y2 + 5}" font-size="13" fill="var(--mute)">out</text>`;
-    if (P)
-      for (let i = 0; i < m; i++) {
-        const moved = dest(i) !== i;
-        g += `<line x1="${bx(i)}" y1="${Y1 + 15}" x2="${bx(dest(i))}" y2="${Y2 - 15}" stroke="${moved ? "var(--acc)" : "var(--line)"}" stroke-width="${moved ? 2 : 1}"/>`;
+    for (const o of ops) {
+      const w = o.box ? 120 : cw,
+        cx = x + w / 2;
+      if (o.box) {
+        const [a, b] = o.box,
+          y0 = y(a) - 14,
+          y1 = y(b) + 14;
+        for (const c of o.c)
+          g += `<line x1="${cx}" x2="${cx}" y1="${y(c)}" y2="${y0}" stroke="var(--ink)" stroke-width="2"/><circle cx="${cx}" cy="${y(c)}" r="6" fill="var(--ink)"/>`;
+        g += o.empty
+          ? `<rect x="${cx - 52}" y="${y0}" width="104" height="${y1 - y0}" rx="4" fill="none" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${cx}" y="${y1 + 18}" text-anchor="middle" font-size="13" font-weight="600" fill="var(--mute)">${o.label}</text>`
+          : `<rect x="${cx - 52}" y="${y0}" width="104" height="${y1 - y0}" rx="4" fill="var(--ink)"/><text x="${cx}" y="${(y0 + y1) / 2 + 5}" text-anchor="middle" font-size="14" font-weight="600" fill="var(--bg)">${o.label}</text>`;
+      } else {
+        const all = [...o.c, o.x],
+          lo = Math.min(...all),
+          hi = Math.max(...all);
+        if (o.c.length)
+          g += `<line x1="${cx}" x2="${cx}" y1="${y(lo)}" y2="${y(hi)}" stroke="var(--ink)" stroke-width="2"/>`;
+        for (const c of o.c) g += `<circle cx="${cx}" cy="${y(c)}" r="6" fill="var(--ink)"/>`;
+        g += `<circle cx="${cx}" cy="${y(o.x)}" r="13" fill="var(--ink)"/><path d="M${cx - 8} ${y(o.x)} L${cx + 8} ${y(o.x)} M${cx} ${y(o.x) - 8} L${cx} ${y(o.x) + 8}" stroke="var(--bg)" stroke-width="2.2"/>`;
       }
-    for (const [Y, b, lbl] of [
-      [Y1, inb, Y1 - 20],
-      [Y2, outb, Y2 + 30],
-    ])
-      for (let i = 0; i < m; i++)
-        g += `<rect x="${bx(i) - 18}" y="${Y - 15}" width="36" height="30" rx="5" fill="${b[i] ? "var(--ink)" : "var(--panel)"}" stroke="var(--line)"/><text x="${bx(i)}" y="${Y + 6}" text-anchor="middle" font-size="16" font-weight="600" fill="${b[i] ? "var(--bg)" : "var(--ink)"}">${b[i]}</text><text x="${bx(i)}" y="${lbl}" text-anchor="middle" font-size="11" fill="var(--mute)">w${i}</text>`;
-    g += `<text x="${bx(0) + 34}" y="${Y1 + 5}" font-size="15" fill="var(--ink)">= ${yIn}</text><text x="${bx(0) + 34}" y="${Y2 + 5}" font-size="15" fill="var(--ink)">= ${out}</text>`;
-    if (P && P.flip && c)
-      g += `<text x="${bx(0) + 34}" y="${(Y1 + Y2) / 2 + 4}" font-size="12" fill="var(--acc-ink)">then flip all ${m}</text>`;
-    const note = !c
-      ? `c${j} is 0, so nothing happens and y stays ${yIn}. In the real circuit c${j} is 0 and 1 at once, so both happen together.`
-      : P
-        ? `${yIn} × ${v} = ${yIn * v}, and ${yIn * v} mod ${N} = <b>${out}</b>. The gates got there by moving${P.flip ? " and flipping" : ""} bits, without doing any arithmetic.`
-        : `${yIn} × ${v} = ${yIn * v}, and ${yIn * v} mod ${N} = <b>${out}</b>. The adders build that up one work bit at a time: ${inb
-            .map((b, i) => (b ? `+${(v * 2 ** i) % N}` : null))
-            .filter(Boolean)
-            .join(" ")} (mod ${N}).`;
-    return `<h3 style="font-size:16px;margin:16px 0 6px">Try it on the bits</h3>
-<div class="meas" style="margin:0 0 6px"><label class="sub" for="mulY">Input y</label><input type="range" id="mulY" min="1" max="${N - 1}" step="1" value="${yIn}" style="flex:1 1 200px;accent-color:var(--acc)"><span class="seg" role="group" aria-label="Control qubit"><button data-mc="1" aria-pressed="${c === 1}">c${j} = 1</button><button data-mc="0" aria-pressed="${c === 0}">c${j} = 0</button></span></div>
-<div class="scroll"><svg class="sub-circ" width="${W}" height="150" viewBox="0 0 ${W} 150" role="img" aria-label="The work bits before and after">${g}</svg></div><p class="why">${note}</p>`;
+      if (o.tag)
+        g += `<text x="${x + 2}" y="12" font-size="12" font-weight="600" fill="var(--acc-ink)">${o.tag}</text><line x1="${x + 2}" x2="${x + 2}" y1="15" y2="${H}" stroke="var(--acc)" stroke-dasharray="3 3"/>`;
+      x += w;
+    }
+    return `<div class="scroll"><svg class="sub-circ" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gates inside the box">${g}</svg></div>`;
   }
   function mulInside(j, v) {
-    const { N, m } = sim;
+    const { N, m } = sim,
+      work = [...Array(m).keys()].map((i) => `w${i}`);
+    if (v === 1)
+      return `<h3 style="font-size:16px;margin:16px 0 4px">Inside the box: ×1 mod ${N}</h3>
+<p class="sub" style="margin:0 0 4px">Nothing: the wires pass straight through. ×1 leaves every value as it is, so there are no gates inside.</p>
+${gateSvg(work, [{ c: [], box: [0, m - 1], label: "×1: empty", empty: true }])}
+<h3 style="font-size:16px;margin:16px 0 4px">With the control c${j}</h3>
+<p class="sub" style="margin:0 0 4px">Switching on an empty box still does nothing, so a real circuit leaves this gate out completely.</p>
+${gateSvg([`c${j}`, ...work], [{ c: [0], box: [1, m], label: "×1: empty", empty: true }])}`;
     if (N === 15) {
-      const P = mul15Plan(v),
-        nsw = P.ops.filter((o) => o[0] === "sw").length,
-        nx = P.ops.length - nsw;
-      return `<p><b>Inside the box.</b> ${P.flip ? `${v} = −${P.base} mod 15, so this is ×${P.base}, a rotation of the bits, followed by flipping every bit (−y is 15 − y, which for 4 bits is flipping them all).` : `Multiplying by ${v} = 2<sup>${P.sh}</sup> mod 15 just rotates the 4 work bits ${P.sh} place${P.sh > 1 ? "s" : ""} toward the high end, wrapping around, because 2<sup>4</sup> = 16 = 1 mod 15.`} That takes ${nsw} controlled swap${nsw === 1 ? "" : "s"}${nx ? ` and ${nx} controlled NOTs` : ""}, each acting only when c${j} is 1 (orange dot):</p>
-${mulCircSvg(j, P)}
-<p class="sub">These are the real gates. A controlled swap (Fredkin gate) is itself one Toffoli and two CNOTs on hardware. The shortcut only works because 15 = 16 − 1; demonstrations that lean on tricks like this have been criticised for making factoring look easier than it is.</p>
-${mulBits(j, v, P)}`;
+      const P = mul15Ops(v),
+        shift = (o) => ({ c: o.c.map((r) => r + 1), x: o.x + 1 });
+      return `<h3 style="font-size:16px;margin:16px 0 4px">Inside the box: ×${v} mod 15</h3>
+<p class="sub" style="margin:0 0 4px">${P.swaps ? `${P.swaps} swaps that rotate the 4 bits, each swap drawn as 3 CNOTs` : ""}${P.flip ? `${P.swaps ? ", then " : ""}a NOT on every bit` : ""}.</p>
+${gateSvg(work, P.ops)}
+<h3 style="font-size:16px;margin:16px 0 4px">With the control c${j}</h3>
+<p class="sub" style="margin:0 0 4px">The same gates, each also needing c${j} = 1. ${P.swaps ? "The CNOTs become Toffolis (two dots)." : "The NOTs become CNOTs."}</p>
+${gateSvg([`c${j}`, ...work], P.ops.map((o) => ({ ...shift(o), c: [0, ...shift(o).c] })))}`;
     }
-    return `<p><b>Inside the box</b> (a representation, not every gate). For N = ${N} the bits can't simply be moved around, so the box is a general multiplier built from additions, like long multiplication: for each work bit w<sub>i</sub> that is 1, add ${v}·2<sup>i</sup> mod ${N} into an empty helper register. Then swap the helper with the work register, and clear the helper by running the same steps for the inverse of ${v} backwards.</p>
-${mulGeneralSvg(j, v, m)}
-<p class="sub">Each +box is a modular adder, itself dozens of smaller gates. Open "Real quantum hardware" at the bottom of the page to see the whole circuit built from the chip's own gates.</p>
-${mulBits(j, v, null)}`;
+    // A sample, not the exact circuit: for each work bit w_i, add k = v·2^i mod N into the helper
+    // register when c_j and w_i are both 1. Adding k is drawn as one "+2^b" increment per 1-bit b of
+    // k, each a cascade of multi-controlled NOTs. The mod-N corrections, the swap and the clear are left out.
+    const helper = [...Array(m).keys()].map((i) => `h${i}`),
+      ops = [];
+    for (let i = 0; i < m; i++) {
+      const k = (v * 2 ** i) % N;
+      let first = true;
+      for (let b = 0; b < m; b++) {
+        if (!((k >> b) & 1)) continue;
+        for (let tq = m - 1; tq >= b; tq--) {
+          const hc = [];
+          for (let q = b; q < tq; q++) hc.push(1 + m + q);
+          ops.push({ c: [0, 1 + i, ...hc], x: 1 + m + tq, tag: first ? `+${k}` : null });
+          first = false;
+        }
+      }
+    }
+    return `<h3 style="font-size:16px;margin:16px 0 4px">Inside the box: ×${v} mod ${N}</h3>
+<p class="sub" style="margin:0 0 4px">For N = ${N} there is no short swap trick like N = 15's. The box is a general multiplier: for each work bit w<sub>i</sub>, add ${v}·2<sup>i</sup> mod ${N} into a helper register h, only when c${j} and w<sub>i</sub> are both 1.</p>
+${gateSvg([`c${j}`, ...work], [{ c: [0], box: [1, m], label: `×${v} mod ${N}` }])}
+<h3 style="font-size:16px;margin:16px 0 4px">A sample of the gates inside</h3>
+<p class="sub" style="margin:0 0 4px"><b>This is a sample, not the exact circuit.</b> It shows the ${m} additions (scroll sideways), each built from NOT gates with several controls. A full multiplier also needs a mod ${N} correction after each addition, then a swap and a clean-up, hundreds of gates in all.</p>
+${gateSvg([`c${j}`, ...work, ...helper], ops)}`;
+  }
+  // A controlled gate drawn twice, switch off and switch on, with the values going in and out.
+  function ctrlPicture(j, v, y1) {
+    const panel = (x0, on) => {
+      const yc = 46,
+        yw = 104,
+        cx = x0 + 150,
+        ink = on ? "var(--ink)" : "var(--mute)",
+        box = on ? "var(--acc)" : "var(--line)";
+      return `<text x="${x0 + 150}" y="16" text-anchor="middle" font-size="14" font-weight="600" fill="var(--ink)">c${j} = ${on ? 1 : 0}: switch ${on ? "on" : "off"}</text>
+<text x="${x0}" y="${yc + 5}" font-size="14" fill="var(--ink)">c${j}</text><text x="${x0 + 30}" y="${yc + 5}" font-size="15" font-weight="600" fill="var(--ink)">${on ? 1 : 0}</text>
+<line x1="${x0 + 48}" x2="${x0 + 252}" y1="${yc}" y2="${yc}" stroke="var(--ink)" stroke-width="1.4"/>
+<text x="${x0 + 262}" y="${yc + 5}" font-size="15" font-weight="600" fill="var(--ink)">${on ? 1 : 0}</text>
+<text x="${x0}" y="${yw + 5}" font-size="14" fill="var(--ink)">y</text><text x="${x0 + 30}" y="${yw + 5}" font-size="15" font-weight="600" fill="var(--ink)">1</text>
+<line x1="${x0 + 48}" x2="${x0 + 252}" y1="${yw - 2}" y2="${yw - 2}" stroke="var(--ink)"/><line x1="${x0 + 48}" x2="${x0 + 252}" y1="${yw + 2}" y2="${yw + 2}" stroke="var(--ink)"/>
+<line x1="${cx}" x2="${cx}" y1="${yc}" y2="${yw - 16}" stroke="${ink}" stroke-width="2" ${on ? "" : 'stroke-dasharray="4 3"'}/>
+<circle cx="${cx}" cy="${yc}" r="7" fill="${on ? "var(--ink)" : "var(--panel)"}" stroke="var(--ink)" stroke-width="2"/>
+<rect x="${cx - 34}" y="${yw - 16}" width="68" height="32" rx="4" fill="${on ? box : "var(--panel)"}" stroke="${on ? box : "var(--line)"}" stroke-width="2"/>
+<text x="${cx}" y="${yw + 6}" text-anchor="middle" font-size="15" font-weight="700" fill="${on ? "var(--on-acc)" : "var(--mute)"}">×${v}</text>
+<text x="${x0 + 262}" y="${yw + 5}" font-size="15" font-weight="700" fill="${on && y1 !== 1 ? "var(--acc-ink)" : "var(--ink)"}">${on ? y1 : 1}</text>`;
+    };
+    return `<div class="scroll"><svg class="sub-circ" width="620" height="130" viewBox="0 0 620 130" role="img" aria-label="The controlled gate with its switch off and on">${panel(4, false)}${panel(330, true)}</svg></div>`;
   }
   function drawDetail() {
     const k = S.detail;
@@ -881,16 +908,22 @@ ${mulBits(j, v, null)}`;
       body = "";
     if (k === 0) {
       title = "H, the Hadamard gate";
-      body = `<p>H acts on one qubit. It turns a definite 0 into an equal mix of 0 and 1:</p>
-<p>|0⟩ → (|0⟩ + |1⟩) / √2 &nbsp;&nbsp; and &nbsp;&nbsp; |1⟩ → (|0⟩ − |1⟩) / √2</p>
+      body = `<p>H acts on one qubit. It turns a definite 0 into an equal mix of 0 and 1: measured right after, the qubit gives 0 or 1 with the same chance.</p>
+<p><b>Why it's here:</b> one H on each of the ${t} top wires gives every combination of ${t} bits at once, so the top wires hold all ${2 ** t} numbers from 0 to ${2 ** t - 1}. Every later gate then acts on all of them together.</p>
+${deeper("Go deeper: the math", `<p>|0⟩ → (|0⟩ + |1⟩) / √2 &nbsp;&nbsp; and &nbsp;&nbsp; |1⟩ → (|0⟩ − |1⟩) / √2</p>
 <p>As a matrix: H = 1/√2 <span class="mat"><span>1</span><span>1</span><span>1</span><span>−1</span></span></p>
-<p><b>Why it's here:</b> one H on each of the ${t} top wires gives every combination of ${t} bits at once, so the top wires hold all ${2 ** t} numbers from 0 to ${2 ** t - 1}. Every later gate then acts on all of them together.</p>`;
+<p>|0⟩ and |1⟩ (read "ket 0" and "ket 1") are the two states a qubit can be measured in.</p>`)}`;
     } else if (k <= t) {
       const j = k - 1,
-        v = mult[j];
-      title = `Controlled ×${v} (controlled by c${j})`;
-      body = `<p>When c${j} is 1, this gate replaces the number y on the bottom wires with <b>y × ${v} mod ${N}</b>. When c${j} is 0, it does nothing. Here ${v} = ${a}<sup>${2 ** j}</sup> mod ${N}.</p>
-${v === 1 ? `<p>Multiplying by 1 changes nothing, so this gate has no gates inside it and a real circuit leaves it out.</p>` : `<p>Because ${v} shares no factor with ${N}, no two inputs end up on the same output, so the gate can be undone. Every quantum gate must be reversible like that.</p>${mulInside(j, v)}`}`;
+        v = mult[j],
+        y1 = v === 1 ? 1 : (1 * v) % N;
+      title = `Controlled ×${v}`;
+      body = `<p>A controlled gate has two parts: a <b>control</b>, the dot on c${j}, and a <b>target</b>, the ×${v} box on the bottom wires. The dot is a switch:</p>
+${ctrlPicture(j, v, y1)}
+<p class="sub">Left: c${j} is 0, so the box is off and the bottom wires keep their 1. Right: c${j} is 1, so the box is on and 1 becomes ${y1}${v === 1 ? " (×1 changes nothing either way)" : ""}.</p>
+<p><b>Why it's here:</b> each top wire switches on the next power of ${a}: c0 multiplies by ${a}, c1 by ${a}<sup>2</sup>, c2 by ${a}<sup>4</sup>, and so on${j > 0 ? ` (here ${v} = ${a}<sup>${2 ** j}</sup> mod ${N})` : ""}. Together the top wires spell out x in binary, so the bottom ends up holding <b>${a}<sup>x</sup> mod ${N}</b>, for every x at once.${v === 1 ? ` This one multiplies by 1, so it changes nothing and a real circuit leaves it out.` : ""}</p>
+${mulInside(j, v)}
+${deeper("Go deeper: in symbols", `<p>|0⟩|y⟩ → |0⟩|y⟩ and |1⟩|y⟩ → |1⟩|y × ${v} mod ${N}⟩: the control qubit is unchanged, and the work register is multiplied only when the control is |1⟩.</p>`)}`;
     } else if (k === t + 1) {
       const q = qftSvg(t);
       title = "QFT†, the inverse quantum Fourier transform";
@@ -906,9 +939,9 @@ ${probChart(before, T, null, `If you measured <b>before</b> QFT†: every x equa
 ${probChart(after, T, mx, `${hw ? "On a perfect machine, if" : "If"} you measure <b>after</b> QFT†: ${r} peaks, ${Number.isInteger(T / r) ? T / r : "about " + (T / r).toFixed(1)} apart, the tallest about ${(top * 100).toFixed(1)}% likely. Almost every other x is close to 0.${mx !== null ? ` Orange line: this attempt's x = ${mx}.` : ""}`)}
 ${hw ? probChart(hwDist(hw, T), T, null, `${hw.mode === "ibm" ? "Measured <b>for real</b>" : "Measured <b>with simulated hardware noise</b>"} after QFT† on ${hwLabel(hw)}${hw.a === a ? "" : `, for N = ${N} with base a = ${hw.a} (this run used a = ${a}; ${order(hw.a, N) === r ? `both have period r = ${r}, so the peaks sit in the same places` : `its period is ${order(hw.a, N)}, not ${r}, so its peaks sit elsewhere`})`}: ${hw.shots} shots. ${Math.round(hw.quality.on_peak_share * 100)}% landed on ${hw.a === a ? "a peak" : "that circuit's own peaks"} (a perfect machine: ${Math.round(hw.quality.ideal_on_peak_share * 100)}%; pure noise: ${Math.max(1, Math.round(hw.quality.uniform_on_peak_share * 100))}%).${hwNoisy(hw) && hwDecayShare(hw, T) > 0.5 ? " Most of those peak hits are values like 0 and 2048, whose low bits are all 0: qubits decaying back to 0 during such a long circuit, which happen to sit on some peaks. They say nothing about the period." : ""} ${hwNoisy(hw) ? "Only " : ""}${Math.round(hw.quality.reveals_period_share * 100)}% of shots would have revealed the period (a perfect machine: ${Math.round(hw.quality.ideal_reveals_period_share * 100)}%).${hwNoisy(hw) ? " The rest is noise." : ""} (This run's x came from the simulator, so it is marked only on the chart above.)`) : ""}
 <p>The QFT† takes the repeat hidden in the multiplies (period r = ${r}) and turns it into peaks spaced ${T} ÷ ${r} apart, so a single measurement lands on one and gives the period away.</p>
-<p><b>What's inside.</b> The one block in the main circuit is really these gates, run left to right:</p>${q.svg}
+${deeper("Go deeper: the gates inside QFT†", `<p>The one block in the main circuit is really these gates, run left to right:</p>${q.svg}
 <p><b>× pairs:</b> ${q.ns} swaps that reverse the wire order. <b>H:</b> Hadamards. <b>R<sub>d</sub>†:</b> ${q.nc} controlled phase rotations. Each turns the phase of its wire back by 360° ÷ 2<sup>d</sup>, only when its orange dot's wire is 1. Bigger d means a smaller turn.</p>
-<p>The rotations make the repeats line up and add together at the peak values, and cancel everywhere else.</p>`;
+<p>The rotations make the repeats line up and add together at the peak values, and cancel everywhere else.</p>`)}`;
     } else {
       title = "Measurement: one weighted random draw";
       if (!at.circuit)
@@ -936,17 +969,6 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     }
     $("dTitle").textContent = title;
     $("dBody").innerHTML = body;
-    if (k >= 1 && k <= t && mult[k - 1] !== 1) {
-      $("mulY").oninput = (e) => {
-        S.mulY = +e.target.value;
-        drawDetail();
-      };
-      for (const b of $("dBody").querySelectorAll("[data-mc]"))
-        b.onclick = () => {
-          S.mulC = +b.dataset.mc;
-          drawDetail();
-        };
-    }
     if (k === t + 2 && at.circuit && S.meas) {
       const d = $("dart"),
         u = S.meas.shot.u;
@@ -973,9 +995,38 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     $("mathTitle").textContent =
       `From the measurement x = ${at.x} to the factors (attempt ${S.sel + 1}, a = ${at.a})`;
     $("math").innerHTML =
-      `<ol class="dec">${d.steps.map((x) => `<li><b>${x.title}</b><div class="eqs">${x.eqs.map((e) => `<div>${e}</div>`).join("")}</div><p class="why">${x.note}</p></li>`).join("")}</ol><p class="verdict ${d.ok ? "ok" : "no"}">${d.ok ? `Factors: <span>${N} = ${d.p} × ${d.q}</span>` : d.why.replace("Measure again.", "The algorithm starts over with a new a.").replace("Pick another base a.", "The algorithm starts over with a new a.")}</p>`;
+      `<ol class="dec">${d.steps.map((x) => `<li><b>${x.title}</b><div class="eqs">${x.eqs.map((e) => `<div>${e}</div>`).join("")}</div><p class="why">${x.note}</p></li>`).join("")}</ol><p class="verdict ${d.ok ? "ok" : "no"}">${d.ok ? `Factors: <span>${N} = ${d.p} × ${d.q}</span>` : d.why.replace("Measure again.", "The algorithm starts over with a new a.").replace("Pick another base a.", "The algorithm starts over with a new a.")}</p>
+${d.ok ? payoff(d.p, d.q) : ""}<p class="sub" style="margin-top:10px"><a href="/RSA">Back to RSA</a> (your run is still open in the RSA tab)</p>`;
   }
 
+
+  /* ---------- the payoff: reading the message ---------- */
+  // With p and q, the attacker rebuilds the private key exactly as the RSA factoring attack does
+  // and decrypts the intercepted ciphertexts that came in the link (all public information).
+  function payoff(p, q) {
+    const key = GIVEN.key;
+    if (!key) return "";
+    const N = S.N,
+      phi = (p - 1) * (q - 1);
+    let d = null;
+    for (let k = 1; k < phi; k++)
+      if ((key.e * k) % phi === 1) {
+        d = k;
+        break;
+      }
+    if (d === null) return "";
+    const ms = key.c.map((c) => powmod(c, d, N)),
+      letter = (m) => (m === 27 ? " " : m >= 1 && m <= 26 ? String.fromCharCode(64 + m) : "?"),
+      message = key.text ? ms.map(letter).join("") : String(ms[0]);
+    const read = key.text
+      ? `Each letter was encrypted on its own, so decrypt each one with m = c<sup>${d}</sup> mod ${N} and turn the numbers back into letters (1 = A … 26 = Z, 27 = space).`
+      : `Decrypt: m = c<sup>${d}</sup> mod ${N} = ${key.c[0]}<sup>${d}</sup> mod ${N} = ${ms[0]}.`;
+    return `<div class="payoff"><h3>The payoff: reading the message</h3>
+<p>Only the key's owner was meant to know p = ${p} and q = ${q}. Now the attacker does too, and that is all it takes to rebuild the private key:</p>
+<div class="eqs"><div>φ = (p − 1)(q − 1) = ${p - 1} × ${q - 1} = ${phi}</div><div>d = e<sup>−1</sup> mod φ = ${d}, since ${key.e} × ${d} = ${key.e * d} ≡ 1 (mod ${phi})</div></div>
+<p>${read}</p>
+<p class="verdict ok">The message: <span>${message}</span></p></div>`;
+  }
   /* ---------- probabilities after each step ---------- */
   // Exact, from the textbook circuit: the counting qubits stay flat from the H gates to the
   // last multiply (each multiply only ties x to a work value); the inverse QFT makes the peaks.
@@ -1053,7 +1104,8 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
       const sum = ranked.reduce((u, x) => u + P[x], 0);
       note = `${ranked.length <= 6 ? `Most likely: ${list} (${pct(sum)} together).` : `${ranked.length} peaks, the tallest ${pct(top)}, ${pct(sum)} together. Hover a bar for its bits.`}${mark !== null ? ` This run measured <b>${bstr(mark)} = ${mark}</b>, in orange.` : ""}`;
     }
-    $("pcTop").innerHTML = note;
+    $("pcTop").innerHTML = note + (st === t + 1 ? predictBox() : "");
+    wirePredict();
     const W = workProbs(st);
     $("pwLab").textContent = `Work register (holds numbers mod ${N})`;
     $("pwRows").innerHTML =
@@ -1063,6 +1115,83 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
               `<div class="pwr"><b>${v}</b><i><span style="width:${p * 100}%"></span></i><em>${pct(p)}</em></div>`,
           ).join("")
         : `<p class="ptop" style="margin:0">Spread over <b>${W.length} values</b>, ${W.every(([, p]) => Math.abs(p - W[0][1]) < 1e-9) ? `${pct(1 / W.length)} each` : `about ${pct(1 / W.length)} each`}.</p>`;
+  }
+
+  /* ---------- plain first, details behind "Go deeper" ---------- */
+  function deeper(summary, html) {
+    return `<details class="qasm deeper"><summary>${summary}</summary>${html}</details>`;
+  }
+
+  /* ---------- the repeat hidden in the multiplies ---------- */
+  // a^x mod N for the first few x, shaded by repeat, with the 1s marked. Once the playhead is
+  // past QFT†, it also says where the repeat puts the peaks; before that, it asks the student.
+  function drawPeriod() {
+    const { N, a, T, t } = sim,
+      r = order(a, N),
+      show = Math.min(Math.max(2 * r + 2, 12), 24, T),
+      xs = [...Array(show).keys()],
+      vals = xs.map((x) => powmod(a, x, N)),
+      past = S.stage >= t + 2,
+      exact = Number.isInteger(T / r),
+      spacing = exact ? `${T} ÷ ${r} = ${T / r}` : `${T} ÷ ${r} ≈ ${(T / r).toFixed(1)}`,
+      peaks = [...Array(Math.min(r, 6)).keys()].map((k) => Math.round((k * T) / r)),
+      shade = (x) => (Math.floor(x / r) % 2 ? "" : "b0");
+    $("periodBody").innerHTML = `<p>The multiplies leave the bottom wires holding ${a}<sup>x</sup> mod ${N} for every x at once. Listed for the first few x, the values come back to 1 every <b>r = ${r}</b> steps and then repeat: that repeat is the period the whole algorithm is hunting for.</p>
+<div class="scroll"><table aria-label="${a} to the power x, mod ${N}"><tr><th>x</th>${xs.map((x) => `<td class="${shade(x)}">${x}</td>`).join("")}${show < T ? "<td>…</td>" : ""}</tr><tr><th>${a}<sup>x</sup> mod ${N}</th>${vals.map((v, x) => `<td class="${shade(x)}${v === 1 ? " one" : ""}">${v}</td>`).join("")}${show < T ? "<td>…</td>" : ""}</tr></table></div>
+${r > show ? `<p class="sub">The repeat is ${r} long, longer than the ${show} values shown.</p>` : ""}
+${
+  past
+    ? `<p>QFT† turned this repeat into <b>${r} peaks, ${spacing} apart</b>${exact ? "" : ", each rounded to the nearest whole x"}: at ${peaks.join(", ")}${r > 6 ? ", …" : ""}. That is why one measured x gives the period away.</p>`
+    : `<p>QFT† will turn this repeat into evenly spaced peaks among the ${T} possible values of x. Where do you think they will land? Step to QFT† to check.</p>`
+}`;
+  }
+
+  /* ---------- how the simulator runs it ---------- */
+  function drawSimNote() {
+    const { N, t, m } = sim;
+    $("simNote").innerHTML = `<p class="sub" style="margin:0 0 6px;max-width:80ch">Shor's circuit needs twice as many counting qubits as N has bits, plus one work qubit per bit: for N = ${N} (${m} bits), ${t} + ${m} = ${t + m} qubits. On the simulator each controlled ×v box is applied in one go, with its effect worked out by ordinary arithmetic (y becomes y × v mod ${N}), instead of being built from small gates. That shortcut only works because N is tiny; built from real gates, each box becomes many more gates.</p>
+<p class="sub" style="margin:0;max-width:80ch">An attempt is dropped and a new base a tried when x = 0, when no candidate period works, when the period r is odd, or when h = N − 1. Bases that share a factor with N are skipped, so every attempt runs the circuit.</p>`;
+  }
+
+  /* ---------- the hardware section's one-line headline ---------- */
+  function drawHwHead() {
+    const { N, a } = sim,
+      hw = hwFor(N, a),
+      gates = (c) => c.compiled.two_qubit_gates.toLocaleString();
+    let line;
+    if (!hw)
+      line = `We have no real-chip run for N = ${N}. On IBM's chip, N = 15 gave clear peaks; every larger N we ran (21 to 55) came back as noise.`;
+    else if (hwNoisy(hw))
+      line = `For N = ${N} the real chip's answer was noise: the circuit needed ${gates(hw)} two-qubit gates, far past the 1,200 to 2,200 today's chips can run cleanly.`;
+    else
+      line = `For N = ${N} the real chip found the peaks: ${Math.round(hw.quality.on_peak_share * 100)}% of its shots landed on one (a perfect machine: ${Math.round(hw.quality.ideal_on_peak_share * 100)}%).`;
+    $("hwHead").textContent = line;
+  }
+
+  /* ---------- predict the peaks before QFT† ---------- */
+  function predictBox() {
+    const { T, N, a } = sim;
+    return `<div class="predict" id="predict"><b>Predict:</b> after QFT†, where will the peaks land? Type one x from 0 to ${T - 1}: <input id="pGuess" type="number" min="0" max="${T - 1}" step="1" aria-label="Your guess for a peak"><button id="pCheck">Check</button><p class="fb sub" id="pFb">Hint: ${a}<sup>x</sup> mod ${N} repeats every r steps (see the table below the circuit), and the ${T} values of x split into r equal parts.</p></div>`;
+  }
+  function wirePredict() {
+    const btn = $("pCheck");
+    if (!btn) return;
+    btn.onclick = () => {
+      const { T, N, a } = sim,
+        r = order(a, N),
+        g = Number($("pGuess").value);
+      if ($("pGuess").value === "" || !Number.isInteger(g) || g < 0 || g >= T) {
+        $("pFb").textContent = `Enter a whole number from 0 to ${T - 1}.`;
+        return;
+      }
+      const k = Math.round((g * r) / T),
+        nearest = Math.round((k * T) / r) % T,
+        spacing = Number.isInteger(T / r) ? `${T / r}` : `about ${(T / r).toFixed(1)}`;
+      $("pFb").innerHTML =
+        Math.abs(g - Math.round((k * T) / r)) <= (Number.isInteger(T / r) ? 0 : 1)
+          ? `Yes: ${g} is one of the peaks. They sit ${spacing} apart (${T} ÷ ${r}), starting at 0. Press Next to see them all.`
+          : `Not quite: the nearest peak is ${nearest}. The peaks sit ${spacing} apart (${T} ÷ ${r}), starting at 0. Press Next to see them all.`;
+    };
   }
   function render() {
     const last = sim.t + 3;
@@ -1075,6 +1204,7 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     $("bNext").disabled = S.stage === last;
     drawCircuit();
     drawProbs();
+    drawPeriod();
     drawMath();
     drawDetail();
   }
@@ -1195,7 +1325,7 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
     chip.rows = C.rows;
     const rowOf = Object.fromEntries(chip.rows.map((q, i) => [q, i]));
     const lv = new Array(chip.rows.length).fill(0);
-    chip.sched = C.gates.map(([, n, qs, arg, sw]) => {
+    chip.sched = (C.gates ?? C.sample).map(([, n, qs, arg, sw]) => {
       const rs = qs.map((q) => rowOf[q]),
         lo = Math.min(...rs),
         hi = Math.max(...rs);
@@ -1215,7 +1345,7 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
   }
   function drawCmp() {
     const C = chip.C;
-    if (!C?.gates) return;
+    if (!(C?.gates ?? C?.sample)) return;
     const zoom = chip.zoom,
       cw = zoom ? 36 : 7,
       rh = zoom ? 32 : 16,
@@ -1257,10 +1387,10 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
   function drawChip() {
     if (!chip.C || !chip.open) return;
     drawMap();
-    if (chip.C.gates) {
+    if (chip.C.gates ?? chip.C.sample) {
       layoutGates();
       drawCmp();
-      $("qasmTxt").textContent = chip.C.qasm;
+      $("qasmTxt").textContent = chip.C.qasm ?? "";
       $("cmpScroll").scrollLeft = 0;
     }
   }
@@ -1285,8 +1415,15 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
       found.a === a
         ? ""
         : ` This run used a = ${a}; its compiled circuit isn't saved, but its size is much the same, so this is a = ${found.a}'s.`;
+    // The drawn compile and the run IBM executed are two compiles of the same circuit; the
+    // compiler's layout choices differ a little each time, so their gate counts can differ.
+    const ran = (S.hw?.cases ?? []).find((c) => c.n === N && c.a === found.a && c.compiled);
+    const differs =
+      C.source !== "job" && ran && ran.compiled.two_qubit_gates !== C.two_qubit_gates
+        ? ` Each compile places the gates a little differently, so this one has ${C.two_qubit_gates.toLocaleString()} two-qubit gates where the run IBM executed on ${String(ran.created).slice(0, 10)} had ${ran.compiled.two_qubit_gates.toLocaleString()}: the same circuit, laid out slightly differently.`
+        : "";
     $("chipIntro").innerHTML =
-      `The circuit at the top of the page is the textbook version. A real chip can't run ×${a} or QFT† as single gates: it rebuilds them from a few native gates on physical qubits. ${what}${other}`;
+      `The circuit at the top of the page is the textbook version. A real chip can't run ×${a} or QFT† as single gates: it rebuilds them from a few native gates on physical qubits. ${what}${other}${differs}`;
     const swapShare = C.two_qubit_gates ? Math.round((C.swap_cz / C.two_qubit_gates) * 100) : 0;
     const kinds = Object.keys(C.kinds);
     $("chipTiles").innerHTML =
@@ -1294,11 +1431,22 @@ ${n > 1 ? probChart(counts, T, null, `Tally of ${n} shots. Each shot lands on a 
 <div class="tile2"><b>${C.used.length} of ${CHIP_QUBITS}</b><span>qubits used on the chip</span></div>
 <div class="tile2${C.drawable ? "" : " hot"}"><b>${C.gate_count.toLocaleString()}</b><span>gates in total, ${C.two_qubit_gates.toLocaleString()} of them two-qubit (cz)</span></div>
 <div class="tile2 hot"><b>${C.swaps.toLocaleString()} swaps</b><span>${C.swap_cz.toLocaleString()} of the ${C.two_qubit_gates.toLocaleString()} cz gates (${swapShare}%) only move data between neighbors</span></div>`;
-    $("chipGates").hidden = !C.gates;
-    $("chipBig").hidden = Boolean(C.gates);
-    if (!C.gates)
+    // A circuit too big to draw in full shows a sample: its first columns (thesis script shor_chip_views.py).
+    const sample = !C.gates && C.sample,
+      tooBig = `${C.two_qubit_gates.toLocaleString()} two-qubit gates is about ${Math.round(C.two_qubit_gates / CHIP_CEILING)} times what today's chips can run before the answer is lost in noise (about 1,200 to 2,200), which is why this N gives only noise on real hardware.`;
+    $("chipGates").hidden = !(C.gates || sample);
+    $("chipBig").hidden = Boolean(C.gates || sample);
+    $("chipSample").hidden = !sample;
+    $("qasmBox").hidden = !C.qasm;
+    $("chipGatesTitle").textContent = sample ? "The first few gates, in order" : "Every gate, in order";
+    if (sample) {
+      // At the "Whole circuit" zoom each column is 7 px; a screen shows about 96 px per inch.
+      const km = (C.depth * 7 * 0.0254) / 96 / 1000;
+      $("chipSample").innerHTML =
+        `<b>This is only the start.</b> Showing the first ${C.sample_layers.toLocaleString()} of ${C.depth.toLocaleString()} columns (${((100 * C.sample_layers) / C.depth).toFixed(1)}%), ${C.sample.length.toLocaleString()} of its ${C.gate_count.toLocaleString()} gates. Drawn at this size, the whole circuit would be about ${km < 1 ? `${Math.round(km * 1000).toLocaleString()} m` : `${km.toFixed(1)} km`} wide. ${tooBig}`;
+    } else if (!C.gates)
       $("chipBig").innerHTML =
-        `<b>Too big to draw gate by gate.</b> ${C.two_qubit_gates.toLocaleString()} two-qubit gates is about ${Math.round(C.two_qubit_gates / CHIP_CEILING)} times what today's chips can run before the answer is lost in noise (about 1,200 to 2,200), which is why this N gives only noise on real hardware. The N = 15 circuits are small enough to draw: their multipliers are a few swaps, where a general multiplier needs thousands of gates.`;
+        `<b>Too big to draw gate by gate.</b> ${tooBig} The N = 15 circuits are small enough to draw: their multipliers are a few swaps, where a general multiplier needs thousands of gates.`;
     $("qasmSum").textContent =
       C.source === "job"
         ? "Show the file IBM ran (OpenQASM 3)"

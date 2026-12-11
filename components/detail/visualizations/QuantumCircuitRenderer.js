@@ -71,6 +71,7 @@ import {
   getVisualizationOnFill,
   paletteVars,
 } from "../../theme";
+import { visuallyHiddenSx } from "../../pictures/pictureSx";
 import { FloatingMenu, useCloseFloatingMenu } from "./floatingMenu";
 import { addGateAtCell, moveGateToCell } from "./quantumCircuitGrid";
 import ZoomPanSurface, { useViewScale } from "./ZoomPanSurface";
@@ -90,6 +91,17 @@ const LABEL_COLOR = getVisualizationOnFill("ElementHighlight");
 const GATE_LINE = getVisualizationColor("ElementHighlight");
 const GATE_HIGHLIGHT_STROKE = paletteVars.text.primary;
 const OVERLAY_COLOR = getVisualizationColor("ClauseHighlight");
+// Room between the wire labels and the first column's gate boxes, so a gate in the first
+// column never covers its wire's name.
+const LABEL_GAP = 12;
+// Gate types drawn as one box spanning all their targets (a multi-qubit block such as the
+// QFT), not as a controlled gate with dots on all but the last target.
+const BLOCK_GATE_TYPES = new Set(["qft", "iqft"]);
+// Short gate names (h, x, cx, m) are shown in capitals; any other label (×a^2, QFT†) as written.
+const displayLabel = (label) => {
+  const text = String(label);
+  return /^[a-z0-9]{1,4}$/i.test(text) ? text.toUpperCase() : text;
+};
 
 // Assigns one x column per distinct `time` value across every gate and
 // overlay boundary, and one y row per qubit (plus one shared classical bus
@@ -113,7 +125,8 @@ function buildLayout(d3) {
   });
   const sortedTimes = Array.from(times).sort((a, b) => a - b);
   const columnIndex = new Map(sortedTimes.map((time, index) => [time, index]));
-  const xForColumnIndex = (index) => MARGIN.left + index * COLUMN_SPACING;
+  const xForColumnIndex = (index) =>
+    MARGIN.left + GATE_WIDTH / 2 + LABEL_GAP + index * COLUMN_SPACING;
   const xForTime = (time) => xForColumnIndex(columnIndex.get(time) ?? 0);
 
   const qubitRowY = new Map(qubits.map((id, index) => [id, MARGIN.top + index * ROW_SPACING]));
@@ -124,7 +137,8 @@ function buildLayout(d3) {
   // One extra column's worth of width so the trailing "append a new step" drop zone
   // (T56/#129) has room past the last real column.
   const maxColumn = Math.max(sortedTimes.length, 1);
-  const width = MARGIN.left + MARGIN.right + maxColumn * COLUMN_SPACING + GATE_WIDTH;
+  const width =
+    MARGIN.left + MARGIN.right + maxColumn * COLUMN_SPACING + GATE_WIDTH + GATE_WIDTH / 2 + LABEL_GAP;
   const height = (classicalRowY ?? lastQubitY) + MARGIN.bottom + ROW_SPACING;
 
   return {
@@ -157,6 +171,47 @@ function GateMark({ idPrefix, gate, x, targetYs, classicalY, highlighted, onEnte
   const hasClassicalLink =
     classicalY != null && Array.isArray(gate.classical) && gate.classical.length > 0;
   const stroke = highlighted ? GATE_LINE : WIRE_COLOR;
+
+  if (BLOCK_GATE_TYPES.has(String(gate.type).toLowerCase()) && sortedYs.length > 1) {
+    const top = sortedYs[0] - GATE_HEIGHT / 2;
+    const bottom = sortedYs[sortedYs.length - 1] + GATE_HEIGHT / 2;
+    return (
+      <g
+        id={`${idPrefix}-gate-${gate.id}`}
+        tabIndex={0}
+        role="img"
+        aria-label={`${label} on ${gate.targets.join(", ")}`}
+        onMouseEnter={onEnter}
+        onMouseLeave={onLeave}
+        onFocus={onEnter}
+        onBlur={onLeave}
+        style={{ cursor: "default" }}
+      >
+        <rect
+          x={x - GATE_WIDTH / 2}
+          y={top}
+          width={GATE_WIDTH}
+          height={bottom - top}
+          rx={5}
+          ry={5}
+          fill={GATE_FILL}
+          stroke={highlighted ? GATE_HIGHLIGHT_STROKE : WIRE_COLOR}
+          strokeWidth={highlighted ? 2 : 1.5}
+        />
+        <text
+          x={x}
+          y={(top + bottom) / 2 + 4}
+          textAnchor="middle"
+          fontSize={11}
+          fontWeight={700}
+          fill={LABEL_COLOR}
+          style={{ pointerEvents: "none" }}
+        >
+          {displayLabel(label)}
+        </text>
+      </g>
+    );
+  }
 
   return (
     <g
@@ -217,7 +272,7 @@ function GateMark({ idPrefix, gate, x, targetYs, classicalY, highlighted, onEnte
         fill={LABEL_COLOR}
         style={{ pointerEvents: "none" }}
       >
-        {String(label).toUpperCase()}
+        {displayLabel(label)}
       </text>
     </g>
   );
@@ -318,7 +373,7 @@ function DraggableHandle({
           fill={LABEL_COLOR}
           style={{ pointerEvents: "none" }}
         >
-          {String(label).toUpperCase()}
+          {displayLabel(label)}
         </text>
       </g>
     );
@@ -516,8 +571,19 @@ export default function QuantumCircuitRenderer({
       {caption}
       {caption && link ? " " : null}
       {link && (
-        <Link href={link.href} underline="hover" sx={{ color: "brand.text", fontWeight: 600 }}>
+        // Opens in a new tab so the Redux run stays where it was.
+        <Link
+          href={link.href}
+          target="_blank"
+          rel="noopener"
+          underline="hover"
+          sx={{ color: "brand.text", fontWeight: 600 }}
+        >
           {link.label}
+          <Box component="span" sx={visuallyHiddenSx}>
+            {" "}
+            (opens in a new tab)
+          </Box>
         </Link>
       )}
     </Typography>

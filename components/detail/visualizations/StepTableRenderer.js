@@ -16,10 +16,16 @@
 //
 // #178: a table wider than its box scrolls sideways inside that box (never widening the page),
 // with the first column pinned so the row label stays visible while the rest scrolls.
+// Long cell text (a sentence of explanation) wraps instead of stretching the table, so a column
+// of explanations stays on screen; it scrolls sideways only when even wrapped it can't fit.
 
 import Box from "@mui/material/Box";
 import { useId } from "react";
 import { getVisualizationColor, tint } from "../../theme";
+
+// Cell text longer than this many characters wraps (and reads left to right); shorter text
+// stays on one line, centred, as before.
+const LONG_CELL = 32;
 
 // Opaque, so scrolled cells never show through the pinned column; a cell's own tint is layered
 // over it with a gradient.
@@ -69,7 +75,6 @@ export default function StepTableRenderer({ idPrefix, instanceName, frame }) {
         sx={{
           borderCollapse: "collapse",
           width: "100%",
-          minWidth: "max-content",
           fontFamily: '"JetBrains Mono", "Fira Code", Consolas, monospace',
           fontSize: "0.8125rem",
         }}
@@ -115,6 +120,8 @@ export default function StepTableRenderer({ idPrefix, instanceName, frame }) {
                 sx={{ color: rowColor ?? "inherit", fontWeight: rowColor ? 700 : 400 }}
               >
                 {columns.map((column, columnIndex) => {
+                  const text = row.cells?.[column.key] ?? "-";
+                  const long = String(text).length > LONG_CELL;
                   const cellColorKey = row.cellColors?.[column.key];
                   const cellColor = cellColorKey ? getVisualizationColor(cellColorKey) : null;
                   return (
@@ -126,7 +133,9 @@ export default function StepTableRenderer({ idPrefix, instanceName, frame }) {
                         border: "1px solid",
                         borderColor: "divider",
                         p: 1,
-                        textAlign: "center",
+                        textAlign: long ? "left" : "center",
+                        whiteSpace: long ? "normal" : "nowrap",
+                        minWidth: long ? "22ch" : undefined,
                         backgroundColor: cellColor ? tint(cellColor, 22) : "transparent",
                         ...(columnIndex === 0
                           ? {
@@ -138,7 +147,7 @@ export default function StepTableRenderer({ idPrefix, instanceName, frame }) {
                           : {}),
                       }}
                     >
-                      {row.cells?.[column.key] ?? "-"}
+                      {text}
                     </Box>
                   );
                 })}
